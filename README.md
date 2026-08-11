@@ -28,7 +28,7 @@
 
 1. 在主界面左侧"战备库"点击条目，加入 LOADOUT 槽位
 2. 点击槽位选中，右侧点"绑定触发键"，按下要绑定的按键（Esc 取消）
-3. 在"游戏设置"中确认呼出战备栏键（默认 Ctrl）、方向键映射（W/A/S/D）与游戏内一致
+3. 在"游戏设置"中确认呼出战备栏键（默认 Ctrl）、输入模式（按住/点按）与方向键映射（W/A/S/D）和游戏内一致
 4. 进入游戏，展开战备栏后按下绑定键，工具自动输入对应方向序列
 5. 点击标题栏"悬浮窗"可显示/隐藏透明悬浮窗（滚轮选择、中键执行）
 
@@ -46,6 +46,14 @@ npm run test-hooks # 全局钩子自测（注入按键验证事件链路）
 npm run dist       # 打包完整 NSIS 安装包（dist/）
 npm run dist:dir   # 仅生成免安装版 win-unpacked（更快）
 ```
+
+> `sync-data` 前置依赖：本地需 clone 原版仓库 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool) 到默认路径，或通过环境变量 `UPSTREAM_REPO` 指定仓库路径（`node scripts/sync-data.mjs [仓库路径]` 亦可）：
+>
+> ```powershell
+> git clone https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool.git
+> $env:UPSTREAM_REPO="D:\repos\HELLDIVERS2_QuickStratagemTool"
+> npm run sync-data
+> ```
 
 打包依赖镜像（国内网络）：
 
@@ -67,6 +75,12 @@ $env:ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-bu
 
 - OCR 自动识别暂未包含，规划后续版本
 - 战备数据随原版仓库自动同步，新增战备无需升级应用
+
+## 许可与声明
+
+本项目采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）许可，衍生自 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool)（同样采用 AGPL-3.0）。战备数据与图标来自原版仓库，原版权归原作者所有；本项目代码版权归 ShaoDe 所有，按 AGPL-3.0 条款分发。
+
+本项目是社区工具，与 Arrowhead Game Studios、Sony Interactive Entertainment 或《HELLDIVERS 2》官方没有隶属或授权关系。游戏名称、图标及相关素材的权利归各自权利人所有。
 
 ## 免责声明
 

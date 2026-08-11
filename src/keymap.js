@@ -83,9 +83,11 @@ const MOUSE_KEYS = {
   WheelDown: 'wheeldown',
 };
 
-// libuiohook 鼠标按钮位标志（uiohook-napi 1.5.x mouse 事件 button 字段，待实测确认）
+// libuiohook 鼠标按钮枚举：MOUSE_BUTTON1-5 = 1-5 连续值（非位标志），
+// uiohook-napi 1.5.x 在 Windows 捕获层原样透传（addon.c 无转换）；
+// 已对照 libuiohook/include/uiohook.h 与 windows/input_hook.c 逐一核对。
 const UIOHOOK_MOUSE_BUTTON = {
-  Left: 0x01, Right: 0x02, Middle: 0x04, Side1: 0x08, Side2: 0x10,
+  Left: 1, Right: 2, Middle: 3, Side1: 4, Side2: 5,
 };
 const MOUSE_KEY_TO_UIOHOOK_BUTTON = {
   MouseMiddle: UIOHOOK_MOUSE_BUTTON.Middle,

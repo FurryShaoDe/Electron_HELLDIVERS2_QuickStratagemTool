@@ -24,6 +24,13 @@ const upstreamUi = join(upstream, 'ui');
 const indexHtml = join(upstreamUi, 'index.html');
 
 function main() {
+  if (!existsSync(indexHtml)) {
+    console.error(`[sync-data] 找不到原版仓库 ui/index.html: ${indexHtml}`);
+    console.error('[sync-data] 请先 clone 原版仓库到默认路径，或用 UPSTREAM_REPO 环境变量指定路径：');
+    console.error('[sync-data]   git clone https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool.git <路径>');
+    console.error('[sync-data]   $env:UPSTREAM_REPO="<路径>"; npm run sync-data');
+    process.exit(1);
+  }
   const html = readFileSync(indexHtml, 'utf8');
 
   // 1. 提取 defaultStratagemDB 数组字面量并求值
