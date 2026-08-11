@@ -1,5 +1,7 @@
 # Electron HELLDIVERS2 Quick Stratagem Tool
 
+> 由 Qoder 编辑器和 DeepSeek-V4-Flash-0731 制作
+
 专为《HELLDIVERS 2》设计的 Windows 战备快捷输入工具（Electron 版），数据与图标参考 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool) 制作。
 
 > 本工具不会读取或修改游戏内存，仅通过 Windows 标准输入接口（SendInput + scancode）发送按键。请自行了解并遵守游戏及平台规则。
@@ -57,9 +59,23 @@ npm run dist:dir   # 仅生成免安装版 win-unpacked（更快）
 
 打包依赖镜像（国内网络）：
 
+- **最快方案（推荐）**：本地已有 Electron（`npm install` 后 `node_modules/electron/dist` 存在）时，用 `ELECTRON_OVERRIDE_DIST_PATH` 跳过 110MB 在线下载（electron-builder 官方变量，NSIS 等仍走镜像）：
+
 ```powershell
 $env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
 $env:ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/"
+$env:ELECTRON_OVERRIDE_DIST_PATH="$PWD\node_modules\electron\dist"
+npm run dist
+```
+
+> 注意：override 模式下 electron-builder 不校验版本，升级 electron 依赖后需重新 `npm install`，并确认 `node_modules/electron` 与 package-lock.json 版本一致。
+
+- 纯镜像兜底（无本地 Electron 时自动下载）：
+
+```powershell
+$env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+$env:ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/"
+npm run dist
 ```
 
 ## 技术要点
