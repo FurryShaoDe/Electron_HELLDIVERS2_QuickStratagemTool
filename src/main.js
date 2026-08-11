@@ -1,0 +1,543 @@
+'use strict';
+/**
+ * 主进程入口：窗口管理、系统托盘、IPC 路由、全局钩子与按键模拟编排、数据同步。
+ *
+ * 数据路径约定：
+ *  - 内置只读快照：<app>/data/（打包后位于 asar 内）
+ *  - 可写同步产物：userData/data/（优先读取）
+ */
+
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const { ConfigStore } = require('./config');
+const input = require('./input');
+const hooks = require('./hooks');
+const { syncData } = require('./data-sync');
+
+const BUILTIN_DATA_DIR = path.join(__dirname, '..', 'data');
+const VERSION = app.getVersion();
+
+// 文件日志：console 输出同时写入 userData/app.log（排查与用户反馈用）
+let logStream = null;
+function initFileLog() {
+  try {
+    logStream = fs.createWriteStream(path.join(app.getPath('userData'), 'app.log'), { flags: 'a' });
+    for (const m of ['log', 'warn', 'error']) {
+      const orig = console[m];
+      console[m] = (...args) => {
+        orig(...args);
+        try {
+          logStream.write(`[${new Date().toISOString()}] ${m.toUpperCase()} ${args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')}\n`);
+        } catch { /* 日志写入失败不影响运行 */ }
+      };
+    }
+    console.log('[main] 文件日志已开启');
+  } catch (err) {
+    console.warn('[main] 文件日志初始化失败:', err.message);
+  }
+}
+
+let mainWindow = null;
+let overlayWindow = null;
+let tray = null;
+let config = null;
+let db = [];
+let builtinIcons = new Set();
+let iconCache = new Map();
+let isQuitting = false;
+let syncInfo = { lastCheck: null, updated: false, count: null, error: null };
+let overlayVisible = false; // 悬浮窗默认隐藏，由用户手动开启
+let overlaySelected = 0;
+
+// ============ 数据加载 ============
+
+function userDataDir() {
+  return app.getPath('userData');
+}
+
+function loadDefaults() {
+  return JSON.parse(fs.readFileSync(path.join(BUILTIN_DATA_DIR, 'defaults.json'), 'utf8'));
+}
+
+function loadDB() {
+  const userDb = path.join(userDataDir(), 'data', 'stratagems.json');
+  try {
+    if (fs.existsSync(userDb)) return JSON.parse(fs.readFileSync(userDb, 'utf8'));
+  } catch (err) {
+    console.warn('[main] userData 战备库读取失败，回退内置:', err.message);
+  }
+  return JSON.parse(fs.readFileSync(path.join(BUILTIN_DATA_DIR, 'stratagems.json'), 'utf8'));
+}
+
+function loadBuiltinIcons() {
+  try {
+    return new Set(fs.readdirSync(path.join(BUILTIN_DATA_DIR, 'icons')));
+  } catch {
+    return new Set();
+  }
+}
+
+function iconFilePath(name) {
+  if (!name) return null;
+  const user = path.join(userDataDir(), 'data', 'icons', name);
+  if (fs.existsSync(user)) return user;
+  const builtin = path.join(BUILTIN_DATA_DIR, 'icons', name);
+  return fs.existsSync(builtin) ? builtin : null;
+}
+
+function getIconDataUrl(name) {
+  if (iconCache.has(name)) return iconCache.get(name);
+  const file = iconFilePath(name);
+  if (!file) return null;
+  try {
+    const buf = fs.readFileSync(file);
+    const ext = path.extname(name).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.ico' ? 'image/x-icon' : 'image/svg+xml';
+    const url = `data:${mime};base64,${buf.toString('base64')}`;
+    iconCache.set(name, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function ensureBindingsLength() {
+  const slotCount = config.data.game.slotCount ?? 10;
+  while (config.data.bindings.length < slotCount) config.data.bindings.push(null);
+  if (config.data.bindings.length > slotCount) config.data.bindings.length = slotCount;
+}
+
+// ============ 战备执行 ============
+
+function buildSequencePayload(slotIndex) {
+  const binding = config.data.bindings[slotIndex];
+  if (!binding || !binding.stratagemId) return null;
+  const entry = db.find((e) => e.id === binding.stratagemId);
+  if (!entry || !Array.isArray(entry.seq) || entry.seq.length === 0) return null;
+  const g = config.data.game;
+  const dirMap = { W: g.upKey, A: g.leftKey, S: g.downKey, D: g.rightKey };
+  return {
+    menuKey: g.menuKey,
+    menuMode: g.menuMode,
+    directionOnly: !!g.directionOnly,
+    sequence: entry.seq.map((ch) => dirMap[ch] || ch),
+    menuOpenDelay: g.menuOpenDelay,
+    pressDelay: g.pressDelay,
+    intervalDelay: g.intervalDelay,
+    entryId: entry.id,
+  };
+}
+
+async function runStratagem(slotIndex) {
+  const payload = buildSequencePayload(slotIndex);
+  if (!payload) return { ok: false, reason: 'NO_BINDING' };
+  const result = await input.runMacro({
+    ...payload,
+    onStep: (index, seqChar) => {
+      sendToOverlay('macro-step', { slotIndex, index, seqChar });
+      sendToMain('macro-step', { slotIndex, index, seqChar });
+    },
+  });
+  sendToOverlay('macro-end', { slotIndex, ...result });
+  sendToMain('macro-end', { slotIndex, ...result });
+  return result;
+}
+
+function navigateOverlay(dir) {
+  const len = config.data.bindings.filter((b) => b && b.stratagemId).length;
+  if (len === 0) return;
+  // 只在上/下移动，跳过空槽
+  let idx = overlaySelected;
+  for (let step = 0; step < config.data.bindings.length; step++) {
+    idx = (idx + dir + config.data.bindings.length) % config.data.bindings.length;
+    const b = config.data.bindings[idx];
+    if (b && b.stratagemId) {
+      overlaySelected = idx;
+      pushOverlayState();
+      return;
+    }
+  }
+}
+
+function runOverlaySelected() {
+  const binding = config.data.bindings[overlaySelected];
+  if (binding && binding.stratagemId) runStratagem(overlaySelected);
+}
+
+// ============ 窗口 ============
+
+function showMainWindow() {
+  if (!mainWindow) return;
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function hideMainWindow() {
+  if (mainWindow) mainWindow.hide();
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1180,
+    height: 760,
+    minWidth: 940,
+    minHeight: 600,
+    frame: false,
+    show: false,
+    backgroundColor: '#0d0d12',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  attachRenderLog(mainWindow, 'main');
+  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.on('close', (e) => {
+    if (!isQuitting) {
+      e.preventDefault();
+      hideMainWindow(); // 关闭 = 隐藏到托盘
+    }
+  });
+  mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+function showOverlay() {
+  if (!overlayWindow) return;
+  overlayVisible = true;
+  overlayWindow.setOpacity(config.data.overlay.opacity / 100);
+  overlayWindow.showInactive();
+  pushOverlayState();
+}
+
+function hideOverlay() {
+  if (!overlayWindow) return;
+  overlayVisible = false;
+  overlayWindow.hide();
+  pushOverlayState();
+}
+
+function toggleOverlay() {
+  if (overlayVisible) hideOverlay();
+  else showOverlay();
+}
+
+function createOverlayWindow() {
+  const ov = config.data.overlay;
+  overlayWindow = new BrowserWindow({
+    width: ov.width,
+    height: ov.height,
+    x: ov.position ? ov.position.x : undefined,
+    y: ov.position ? ov.position.y : undefined,
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: true,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+  overlayWindow.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
+  attachRenderLog(overlayWindow, 'overlay');
+  overlayWindow.on('move', () => {
+    if (!overlayWindow) return;
+    const [x, y] = overlayWindow.getPosition();
+    config.data.overlay.position = { x, y };
+    config.save();
+  });
+  overlayWindow.on('close', (e) => {
+    if (!isQuitting) {
+      e.preventDefault();
+      hideOverlay();
+    }
+  });
+  overlayWindow.on('closed', () => { overlayWindow = null; });
+  overlayWindow.webContents.on('did-finish-load', () => {
+    if (overlayVisible) showOverlay();
+  });
+}
+
+function attachRenderLog(win, tag) {
+  // 兼容新旧两种 console-message 参数形式（旧: 位置参数；新: details 对象）
+  win.webContents.on('console-message', (e, ...args) => {
+    let level, message, line, sourceId;
+    if (args.length === 1 && typeof args[0] === 'object' && args[0] !== null) {
+      ({ level, message, lineNumber: line, sourceId } = args[0]);
+    } else {
+      [level, message, line, sourceId] = args;
+    }
+    if (level >= 2) console.log(`[render:${tag}] ${message} (${sourceId}:${line})`);
+  });
+  win.webContents.on('render-process-gone', (_e, details) => {
+    console.error(`[render:${tag}] 进程异常: ${details.reason}`);
+  });
+}
+
+function sendToMain(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+}
+function sendToOverlay(channel, payload) {
+  if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.webContents.send(channel, payload);
+}
+
+function broadcastConfig() {
+  const payload = { config: config.data };
+  sendToMain('config-changed', payload);
+  sendToOverlay('config-changed', payload);
+}
+
+function pushOverlayState() {
+  sendToOverlay('overlay-updated', {
+    visible: overlayVisible,
+    selected: overlaySelected,
+    bindings: config.data.bindings,
+  });
+}
+
+// ============ 托盘 ============
+
+function createTray() {
+  const ico = iconFilePath('icon.ico');
+  const png = iconFilePath('icon.png');
+  let image = null;
+  if (ico) {
+    try { image = nativeImage.createFromPath(ico); } catch { /* 忽略 */ }
+  }
+  if ((!image || image.isEmpty()) && png) {
+    image = nativeImage.createFromPath(png).resize({ width: 16, height: 16 });
+  }
+  tray = new Tray(image || nativeImage.createEmpty());
+  tray.setToolTip('HD2 快速战备工具');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '显示主界面', click: showMainWindow },
+    { label: overlayVisible ? '隐藏悬浮窗' : '显示悬浮窗', click: toggleOverlay },
+    { type: 'separator' },
+    {
+      label: `数据同步${syncInfo.updated ? '（有新版本）' : ''}`,
+      enabled: false,
+    },
+    { type: 'separator' },
+    { label: '退出', click: () => { isQuitting = true; hooks.stop(); app.quit(); } },
+  ]));
+  tray.on('double-click', showMainWindow);
+}
+
+// ============ 数据同步 ============
+
+async function runDataSync() {
+  const result = await syncData({ userDataDir: userDataDir(), builtinIcons });
+  syncInfo = { lastCheck: new Date().toISOString(), ...result };
+  if (result.updated) {
+    db = loadDB();
+    iconCache.clear();
+    sendToMain('sync-done', syncInfo);
+  }
+}
+
+// ============ IPC ============
+
+function registerIpc() {
+  ipcMain.handle('state:get', () => ({
+    config: config.data,
+    db,
+    syncInfo,
+    version: VERSION,
+    overlayVisible,
+  }));
+
+  ipcMain.handle('db:get', () => db);
+
+  ipcMain.handle('icons:get-all', () => {
+    // 战备图标 + 方向键帽（悬浮窗/序列预览用）+ 应用图标（标题栏/托盘用）
+    const EXTRA_ICONS = ['Up.svg', 'Down.svg', 'Left.svg', 'Right.svg', 'icon.png'];
+    const names = new Set([...db.map((e) => e.icon).filter(Boolean), ...EXTRA_ICONS]);
+    const out = {};
+    for (const name of names) {
+      const url = getIconDataUrl(name);
+      if (url) out[name] = url;
+    }
+    return out;
+  });
+
+  ipcMain.handle('config:get', () => config.data);
+
+  ipcMain.handle('config:set', (_e, patch) => {
+    if (!patch || typeof patch !== 'object') return config.data;
+    config.set(patch);
+    ensureBindingsLength();
+    config.save();
+    if (patch.overlay) applyOverlaySettings(patch.overlay);
+    if (patch.game && patch.game.slotCount) ensureBindingsLength();
+    broadcastConfig();
+    pushOverlayState();
+    return config.data;
+  });
+
+  ipcMain.handle('config:reset', () => {
+    config.reset();
+    ensureBindingsLength();
+    config.save();
+    applyOverlaySettings(config.data.overlay);
+    broadcastConfig();
+    pushOverlayState();
+    return config.data;
+  });
+
+  ipcMain.handle('macro:run', (_e, slotIndex) => runStratagem(slotIndex));
+
+  ipcMain.handle('overlay:toggle', () => { toggleOverlay(); return overlayVisible; });
+  ipcMain.handle('overlay:show', () => { showOverlay(); return true; });
+  ipcMain.handle('overlay:hide', () => { hideOverlay(); return true; });
+
+  ipcMain.handle('overlay:select', (_e, index) => {
+    overlaySelected = index;
+    pushOverlayState();
+    return overlaySelected;
+  });
+
+  ipcMain.handle('overlay:resize', (_e, height) => {
+    if (!overlayWindow || typeof height !== 'number') return false;
+    // 高度不超出屏幕可用区域
+    const h = Math.max(60, Math.min(Math.round(height), screen.getPrimaryDisplay().workAreaSize.height - 40));
+    overlayWindow.setSize(config.data.overlay.width || 300, h);
+    // 窗口底部超出屏幕时上移，保持完整可见
+    const workArea = screen.getDisplayMatching(overlayWindow.getBounds()).workArea;
+    const [x, y] = overlayWindow.getPosition();
+    if (y + h > workArea.y + workArea.height) {
+      const ny = Math.max(workArea.y, workArea.y + workArea.height - h);
+      overlayWindow.setPosition(x, ny);
+      config.data.overlay.position = { x, y: ny };
+      config.save();
+    }
+    return true;
+  });
+
+  ipcMain.handle('hotkey:capture', (_e, slotIndex) => {
+    if (typeof slotIndex !== 'number' || !config.data.bindings[slotIndex]) return false;
+    hooks.captureNextKey((name) => {
+      if (name === null) {
+        // Esc 取消录制
+        sendToMain('hotkey-captured', { slotIndex, name: null, cancelled: true });
+        return;
+      }
+      const b = config.data.bindings[slotIndex];
+      if (!b) return;
+      b.hotkey = name;
+      config.save();
+      broadcastConfig();
+      sendToMain('hotkey-captured', { slotIndex, name });
+    });
+    return true;
+  });
+
+  ipcMain.handle('app:hide', () => { hideMainWindow(); return true; });
+  ipcMain.handle('app:minimize', () => { if (mainWindow) mainWindow.minimize(); return true; });
+  ipcMain.handle('app:quit', () => { isQuitting = true; hooks.stop(); app.quit(); return true; });
+  ipcMain.handle('app:version', () => VERSION);
+}
+
+function applyOverlaySettings(ov) {
+  if (!overlayWindow || !ov) return;
+  if (ov.width && ov.height) overlayWindow.setSize(ov.width, ov.height);
+  if (typeof ov.opacity === 'number') overlayWindow.setOpacity(ov.opacity / 100);
+  if (overlayVisible) showOverlay();
+}
+
+// ============ 钩子 ============
+
+function initHooks() {
+  hooks.init({
+    getBindings: () => config.data.bindings,
+    getGameSettings: () => ({
+      upKey: config.data.overlay.upKey,
+      downKey: config.data.overlay.downKey,
+      execKey: config.data.overlay.execKey,
+    }),
+    getOverlay: () => ({ visible: overlayVisible, selected: overlaySelected }),
+    onTrigger: (slot) => { runStratagem(slot); },
+    onOverlayNavigate: (dir) => { navigateOverlay(dir); },
+    onOverlayExec: () => { runOverlaySelected(); },
+  });
+  try {
+    hooks.start();
+    console.log('[main] 全局钩子已启动');
+  } catch (err) {
+    console.error('[main] 全局钩子启动失败:', err);
+  }
+}
+
+// ============ 应用生命周期 ============
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', showMainWindow);
+
+  app.whenReady().then(() => {
+    initFileLog();
+
+    // 配置与数据
+    const defaults = loadDefaults();
+    defaults.bindings = [];
+    config = new ConfigStore(path.join(userDataDir(), 'config.json'), defaults);
+    config.load();
+    ensureBindingsLength();
+    config.save();
+
+    db = loadDB();
+    builtinIcons = loadBuiltinIcons();
+
+    createMainWindow();
+    createOverlayWindow();
+    createTray();
+    registerIpc();
+    initHooks();
+
+    // 调试：HD2_SCREENSHOT=<路径> 时启动 6 秒后截图主窗口并退出；HD2_DOM_DUMP=1 时输出页面文本
+    if (process.env.HD2_SCREENSHOT || process.env.HD2_DOM_DUMP) {
+      console.log('[main] 调试模式已启用: screenshot=', !!process.env.HD2_SCREENSHOT, 'dom_dump=', !!process.env.HD2_DOM_DUMP);
+      setTimeout(async () => {
+        console.log('[main] DOM DUMP 回调触发');
+        try {
+          if (process.env.HD2_DOM_DUMP) {
+            const text = await mainWindow.webContents.executeJavaScript('document.body.innerText.slice(0, 3000)');
+            console.log('[main] DOM DUMP:\n' + text);
+            try { fs.writeFileSync(path.join(app.getPath('userData'), 'dom-dump.txt'), text); } catch { /* 忽略 */ }
+          }
+          if (process.env.HD2_SCREENSHOT) {
+            const img = await mainWindow.webContents.capturePage();
+            fs.writeFileSync(process.env.HD2_SCREENSHOT, img.toPNG());
+            console.log('[main] 截图已保存:', process.env.HD2_SCREENSHOT);
+          }
+          isQuitting = true;
+          app.quit();
+        } catch (err) {
+          console.error('[main] 调试转储失败:', err);
+          app.exit(1);
+        }
+      }, 6000);
+    }
+
+    // 后台数据同步（不阻塞启动）
+    setTimeout(runDataSync, 3000);
+  });
+
+  app.on('window-all-closed', () => {
+    // 托盘常驻：不退出
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    hooks.stop();
+  });
+}

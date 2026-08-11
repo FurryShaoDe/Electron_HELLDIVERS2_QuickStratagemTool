@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>HD2 悬浮窗</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div id="shell">
+    <!-- 拖拽条 -->
+    <div id="drag-bar">
+      <span class="drag-info">HD2 STRATAGEM</span>
+      <div class="drag-btns">
+        <button id="btn-lock" class="icon-btn" title="锁定位置">🔒</button>
+        <button id="btn-close" class="icon-btn danger" title="隐藏悬浮窗">✕</button>
+      </div>
+    </div>
+
+    <!-- 战备列表 -->
+    <div id="list-container"></div>
+
+    <!-- 执行动画：方向序列 -->
+    <div id="seq-view" hidden>
+      <div id="seq-arrows"></div>
+      <div id="seq-name"></div>
+    </div>
+
+    <div id="empty-hint">列表中暂无战备<br>打开主界面添加</div>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>

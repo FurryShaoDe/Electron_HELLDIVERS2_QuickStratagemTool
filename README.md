@@ -1,2 +1,73 @@
-# ShaoDe_HELLDIVERS2_QuickStratagemTool
-参考HELLDIVERS2_QuickStratagemTool制作的Electron版本
+# ShaoDe HELLDIVERS2 Quick Stratagem Tool
+
+专为《HELLDIVERS 2》设计的 Windows 战备快捷输入工具（Electron 版），数据与图标参考 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool) 制作。
+
+> 本工具不会读取或修改游戏内存，仅通过 Windows 标准输入接口（SendInput + scancode）发送按键。请自行了解并遵守游戏及平台规则。
+
+## 功能
+
+- 内置 100 条战备数据（支援武器 / 轨道 / 飞鹰 / 部署 / 哨戒 / 背包 / 载具 / 任务），启动时后台自动检查原版仓库更新并增量同步图标
+- LOADOUT 槽位（默认 10 个，可调至 14）：从战备库一键添加、拖拽排序、清空
+- 为每个槽位绑定独立触发键：键盘任意键、鼠标中键、鼠标侧键
+- 按键模拟使用 **Windows scancode**（对齐原版 input.rs 验证结论，游戏内可直接识别），支持扩展键（方向键 / 右 Ctrl 等）
+- 输入模式：按住呼出键输入（hold）/ 点按输入（tap）/ 仅方向键（directionOnly），三个延迟参数可调
+- 透明悬浮窗：滚轮选择、中键执行、执行时方向键帽序列动画，高度自适应内容
+- 系统托盘常驻，单实例运行
+- 绑定键可录制（Esc 取消录制）
+
+## 安装
+
+两种方式任选：
+
+- **安装版**：运行 [Releases](https://github.com/ShaoDe/ShaoDe_HELLDIVERS2_QuickStratagemTool/releases) 中的 `HD2 Quick Stratagem Tool Setup <版本>.exe`，按向导安装
+- **免安装版**：解压/复制 `win-unpacked` 目录到任意位置，双击 `HD2 Quick Stratagem Tool.exe`
+
+退出应用请使用托盘菜单"退出"，不要强制结束进程。
+
+## 快速上手
+
+1. 在主界面左侧"战备库"点击条目，加入 LOADOUT 槽位
+2. 点击槽位选中，右侧点"绑定触发键"，按下要绑定的按键（Esc 取消）
+3. 在"游戏设置"中确认呼出战备栏键（默认 Ctrl）、方向键映射（W/A/S/D）与游戏内一致
+4. 进入游戏，展开战备栏后按下绑定键，工具自动输入对应方向序列
+5. 点击标题栏"悬浮窗"可显示/隐藏透明悬浮窗（滚轮选择、中键执行）
+
+建议先在安全环境测试按键与延迟；不同电脑、键盘和游戏帧率可能需要微调延迟参数。
+
+## 开发
+
+环境要求：Node.js 18+（开发用 v24 验证）、Windows 10/11 x64。
+
+```bash
+npm install        # 安装依赖（含 koffi、uiohook-napi 原生模块，均带预编译二进制）
+npm start          # 开发模式启动（日常验证用，改代码即生效）
+npm run sync-data  # 从本地原版仓库提取数据快照（data/stratagems.json、defaults.json、icons/）
+npm run test-hooks # 全局钩子自测（注入按键验证事件链路）
+npm run dist       # 打包完整 NSIS 安装包（dist/）
+npm run dist:dir   # 仅生成免安装版 win-unpacked（更快）
+```
+
+打包依赖镜像（国内网络）：
+
+```powershell
+$env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+$env:ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/"
+```
+
+## 技术要点
+
+- 主进程（`src/`）：窗口 / 托盘 / IPC / 数据同步 / 全局钩子 / 按键模拟
+  - `input.js`：koffi 调用 user32 SendInput，`KEYEVENTF_SCANCODE` 发送，扩展键补 `KEYEVENTF_EXTENDEDKEY`
+  - `hooks.js`：uiohook-napi 全局钩子（键盘 / 鼠标 / 滚轮），宏运行期间抑制自触发
+  - `data-sync.js`：raw.githubusercontent.com 下载 index.html，SHA-256 对比增量更新（绕开 GitHub API 限流）
+- 渲染层（`renderer/`）：主界面三栏布局 + 透明悬浮窗，contextIsolation 安全隔离
+- 数据（`data/`）：`stratagems.json`（100 条战备）、`defaults.json`（默认设置）、`icons/`（110 个 SVG + 应用图标）
+
+## 已知事项
+
+- OCR 自动识别暂未包含，规划后续版本
+- 战备数据随原版仓库自动同步，新增战备无需升级应用
+
+## 免责声明
+
+本工具仅供学习与娱乐，请勿在多人竞技模式中影响其他玩家体验。使用本工具产生的任何后果由使用者自行承担。

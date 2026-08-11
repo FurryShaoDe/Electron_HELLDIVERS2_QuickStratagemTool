@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>HD2 快速战备工具</title>
+  <link rel="stylesheet" href="index.css">
+</head>
+<body>
+  <!-- 标题栏 -->
+  <header id="titlebar">
+    <div class="titlebar-brand">
+      <img id="titlebar-icon" alt="">
+      <span>HD2 快速战备工具</span>
+    </div>
+    <div class="titlebar-controls">
+      <button id="btn-overlay-toggle" class="tb-btn" title="显示/隐藏悬浮窗">悬浮窗</button>
+      <button id="btn-minimize" class="tb-btn" title="最小化">—</button>
+      <button id="btn-close" class="tb-btn tb-close" title="隐藏到托盘">✕</button>
+    </div>
+  </header>
+
+  <main id="layout">
+    <!-- 左：战备库 -->
+    <section id="library">
+      <div class="panel-title">战备库 <span id="lib-count"></span></div>
+      <input id="search-input" type="text" placeholder="搜索战备名称 / 别名…">
+      <div id="lib-groups"></div>
+    </section>
+
+    <!-- 中：LOADOUT -->
+    <section id="loadout">
+      <div class="panel-title">
+        LOADOUT
+        <span id="slot-info"></span>
+        <div class="panel-actions">
+          <button id="btn-clear-loadout" class="mini-btn danger" title="清空全部槽位">清空</button>
+        </div>
+      </div>
+      <div id="slot-list"></div>
+      <div id="loadout-hint">点击左侧战备库条目加入槽位；点击槽位选中，右侧绑定触发键</div>
+    </section>
+
+    <!-- 右：详情 / 设置 -->
+    <section id="sidebar">
+      <div id="detail" class="card">
+        <div class="panel-title">战备详情</div>
+        <div id="detail-empty" class="placeholder">未选中战备</div>
+        <div id="detail-body" hidden>
+          <div id="detail-head">
+            <img id="detail-icon" alt="">
+            <div>
+              <div id="detail-name"></div>
+              <div id="detail-en"></div>
+            </div>
+          </div>
+          <div id="detail-seq" class="seq-row"></div>
+          <div class="detail-row">
+            <span class="detail-label">绑定触发键</span>
+            <button id="btn-bind" class="mini-btn bind-btn">点击绑定</button>
+            <button id="btn-unbind" class="mini-btn danger" title="解除绑定">解除</button>
+          </div>
+          <div class="detail-row">
+            <button id="btn-run" class="run-btn">执行输入</button>
+          </div>
+          <div id="bind-recording" class="recording" hidden>请按下要绑定的按键…（Esc 取消）</div>
+        </div>
+      </div>
+
+      <div id="settings" class="card">
+        <div class="panel-title">游戏设置</div>
+
+        <div class="set-row">
+          <label>呼出战备栏键</label>
+          <select id="set-menuKey"></select>
+          <label class="sub">模式</label>
+          <select id="set-menuMode">
+            <option value="hold">按住输入</option>
+            <option value="tap">点按输入</option>
+          </select>
+        </div>
+
+        <div class="set-row">
+          <label>方向键映射（游戏内）</label>
+          <div class="dir-map">
+            <span>上</span><select id="set-upKey"></select>
+            <span>下</span><select id="set-downKey"></select>
+            <span>左</span><select id="set-leftKey"></select>
+            <span>右</span><select id="set-rightKey"></select>
+          </div>
+          <label class="check"><input type="checkbox" id="set-directionOnly"> 仅发送方向键（手动开菜单）</label>
+        </div>
+
+        <div class="set-row">
+          <label>延迟（毫秒）</label>
+          <div class="delay-row">
+            <span>菜单</span><input type="number" id="set-menuOpenDelay" min="0" max="2000">
+            <span>按下</span><input type="number" id="set-pressDelay" min="0" max="500">
+            <span>间隔</span><input type="number" id="set-intervalDelay" min="0" max="500">
+          </div>
+          <label>槽位数</label>
+          <input type="number" id="set-slotCount" min="1" max="14">
+        </div>
+
+        <div class="panel-title sub-title">悬浮窗</div>
+        <div class="set-row">
+          <label>透明度</label>
+          <input type="range" id="set-ovOpacity" min="30" max="100" step="5">
+          <span id="ov-opacity-val"></span>
+        </div>
+        <div class="set-row">
+          <label>宽度 / 高度</label>
+          <input type="number" id="set-ovWidth" min="220" max="500">
+          <input type="number" id="set-ovHeight" min="300" max="900">
+        </div>
+        <div class="set-row">
+          <label>选择键 / 执行键</label>
+          <select id="set-ovUp"></select>
+          <select id="set-ovDown"></select>
+          <select id="set-ovExec"></select>
+        </div>
+      </div>
+
+      <div id="sync-status" class="card">
+        <div class="panel-title">数据同步</div>
+        <div id="sync-text">检查中…</div>
+      </div>
+
+      <div id="about" class="card">v<span id="app-version"></span> · 数据来源：Oxygen7/HELLDIVERS2_QuickStratagemTool</div>
+    </section>
+  </main>
+
+  <div id="toast" hidden></div>
+  <script src="index.js"></script>
+</body>
+</html>

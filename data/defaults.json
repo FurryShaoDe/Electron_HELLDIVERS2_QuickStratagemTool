@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "game": {
+    "menuKey": "ControlLeft",
+    "menuMode": "hold",
+    "directionOnly": false,
+    "upKey": "KeyW",
+    "downKey": "KeyS",
+    "leftKey": "KeyA",
+    "rightKey": "KeyD",
+    "menuOpenDelay": 100,
+    "pressDelay": 10,
+    "intervalDelay": 10,
+    "slotCount": 10
+  },
+  "overlay": {
+    "opacity": 100,
+    "width": 300,
+    "height": 550,
+    "style": "text",
+    "upKey": "WheelUp",
+    "downKey": "WheelDown",
+    "execKey": "MouseMiddle",
+    "position": null
+  },
+  "schema": {
+    "seqChars": [
+      "W",
+      "A",
+      "S",
+      "D"
+    ],
+    "note": "seq 使用 W/A/S/D（键盘物理键），发送时按游戏方向键映射换算"
+  }
+}
