@@ -177,7 +177,7 @@ async function runMacro(payload) {
   const pressDelay = Math.min(payload.pressDelay ?? 10, MAX_DELAY_MS);
   const intervalDelay = Math.min(payload.intervalDelay ?? 10, MAX_DELAY_MS);
 
-  const total = (directionOnly ? 0 : (menuMode === 'tap' ? 2 : 1)) * (menuOpenDelay + pressDelay + intervalDelay)
+  const total = (directionOnly ? 0 : 1) * (menuOpenDelay + pressDelay + intervalDelay)
     + payload.sequence.length * (pressDelay + intervalDelay);
   if (total > MAX_MACRO_DURATION_MS) return { ok: false, reason: 'TOO_LONG' };
 
@@ -203,11 +203,8 @@ async function runMacro(payload) {
       await pressKey(payload.sequence[i], pressDelay, intervalDelay);
     }
 
-    if (!directionOnly && menuMode === 'tap') {
-      keyDown(menuKey); pressedKeys.add(menuKey);
-      await macroWait(pressDelay);
-      keyUp(menuKey); pressedKeys.delete(menuKey);
-    }
+    // 对齐原版 input.rs：菜单打开方式由游戏设置决定（hold 按住 / toggle 点按一次），
+    // toggle 模式输入完成后游戏会自动关闭战备菜单，结尾不再按 menuKey（原版无此步骤）
     if (!directionOnly && menuMode === 'hold' && pressedKeys.has(menuKey)) {
       keyUp(menuKey); pressedKeys.delete(menuKey);
     }
