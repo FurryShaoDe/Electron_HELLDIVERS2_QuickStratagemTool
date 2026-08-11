@@ -19,7 +19,7 @@
 
 两种方式任选：
 
-- **安装版**：运行 [Releases](https://github.com/ShaoDe/ShaoDe_HELLDIVERS2_QuickStratagemTool/releases) 中的 `HD2 Quick Stratagem Tool Setup <版本>.exe`，按向导安装
+- **安装版**：运行 [Releases](https://github.com/FurryShaoDe/Electron_HELLDIVERS2_QuickStratagemTool/releases) 中的 `HD2 Quick Stratagem Tool Setup <版本>.exe`，按向导安装
 - **免安装版**：解压/复制 `win-unpacked` 目录到任意位置，双击 `HD2 Quick Stratagem Tool.exe`
 
 退出应用请使用托盘菜单"退出"，不要强制结束进程。
