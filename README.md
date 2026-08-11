@@ -1,0 +1,2 @@
+# ShaoDe_HELLDIVERS2_QuickStratagemTool
+参考HELLDIVERS2_QuickStratagemTool制作的Electron版本
