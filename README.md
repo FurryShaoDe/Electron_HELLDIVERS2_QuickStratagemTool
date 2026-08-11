@@ -1,4 +1,4 @@
-# ShaoDe HELLDIVERS2 Quick Stratagem Tool
+# Electron HELLDIVERS2 Quick Stratagem Tool
 
 专为《HELLDIVERS 2》设计的 Windows 战备快捷输入工具（Electron 版），数据与图标参考 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool) 制作。
 
