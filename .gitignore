@@ -7,6 +7,8 @@ dist/
 # 本地临时/日志
 *.log
 *.tmp
+*.tmp.*
+_tmp*
 npm-debug.log*
 
 # 系统与编辑器
