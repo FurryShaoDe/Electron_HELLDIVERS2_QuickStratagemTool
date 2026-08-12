@@ -4,16 +4,20 @@
  *
  * 职责：
  *  - 命中 loadout 绑定键 -> 触发宏（宏运行中再次触发 -> 取消，对齐原版交互）；
- *  - 悬浮窗可见时：滚轮上/下切换选择、鼠标中键执行选中项；
+ *  - 悬浮窗可见时：鼠标中键执行选中项（滚轮选择已移除：游戏内滚轮切枪会误触）；
  *  - 绑定录制：captureNextKey 捕获下一个按下的键。
  *
- * 自触发抑制：宏运行期间（input.isRunning()）忽略全部钩子事件，
- * 避免 SendInput 注入的按键被当作再次触发（对应原版 SYNTHETIC_INPUT_MARKER 的作用）。
+ * 自触发抑制：宏运行期间只忽略宏自身注入且仍按住的键（input.pressedKeys），
+ * 真实按键（含再次触发绑定键）正常放行——再次触发时取消当前宏（对齐原版交互），
+ * 避免“宏运行窗口内按键被静默吞掉、按了没反应”的问题。
  */
 
 const { uIOhook } = require('uiohook-napi');
 const keymap = require('./keymap');
 const input = require('./input');
+
+// 诊断日志：默认关闭，设置环境变量 HD2_DEBUG=1 开启（避免 app.log 噪声）
+const DEBUG = !!process.env.HD2_DEBUG;
 
 // scancode -> 键名 反向表
 const SCANCODE_TO_KEY_NAME = (() => {
@@ -36,7 +40,6 @@ let state = {
   getGameSettings: () => ({}),
   getOverlay: () => ({ visible: false, selected: 0 }),
   onTrigger: () => {},
-  onOverlayNavigate: () => {},
   onOverlayExec: () => {},
   onInput: () => {}, // 所有键按下（主界面绑定录制等通用用途）
 };
@@ -44,8 +47,9 @@ let state = {
 let captureCallback = null;
 let started = false;
 
-function suppressInjected() {
-  return input.isRunning();
+function suppressInjected(name) {
+  // 仅忽略宏注入且仍按住的键；真实按键（含宏运行中再次触发）一律放行
+  return input.isRunning() && input.pressedKeys.has(name);
 }
 
 function keyNameFromEvent(e) {
@@ -54,9 +58,9 @@ function keyNameFromEvent(e) {
 
 // ---------- 键盘 ----------
 function onKeyDown(e) {
-  if (suppressInjected()) return;
   const name = keyNameFromEvent(e);
   if (!name) return;
+  if (suppressInjected(name)) return;
 
   state.onInput(name);
 
@@ -75,7 +79,10 @@ function onKeyDown(e) {
   }
 
   const slot = state.getBindings().findIndex((b) => b && b.hotkey === name);
-  if (slot >= 0) state.onTrigger(slot);
+  if (slot >= 0) {
+    if (DEBUG) console.log(`[hooks] 触发槽位 ${slot}（${name}）`);
+    state.onTrigger(slot);
+  }
 }
 
 function onKeyUp() {
@@ -84,9 +91,9 @@ function onKeyUp() {
 
 // ---------- 鼠标 ----------
 function onMouseDown(e) {
-  if (suppressInjected()) return;
   const name = MOUSE_BUTTON_TO_KEY_NAME[e.button];
   if (!name) return;
+  if (suppressInjected(name)) return;
 
   state.onInput(name);
 
@@ -104,31 +111,20 @@ function onMouseDown(e) {
 
   // 悬浮窗执行键
   const overlay = state.getOverlay();
-  const execKey = state.getGameSettings().overlayExecKey;
+  const execKey = state.getGameSettings().execKey;
   if (overlay.visible && name === execKey) {
     state.onOverlayExec();
     return;
   }
 
   const slot = state.getBindings().findIndex((b) => b && b.hotkey === name);
-  if (slot >= 0) state.onTrigger(slot);
+  if (slot >= 0) {
+    if (DEBUG) console.log(`[hooks] 触发槽位 ${slot}（${name}）`);
+    state.onTrigger(slot);
+  }
 }
 
 function onMouseUp() { /* 按下即触发，无需处理 */ }
-
-function onWheel(e) {
-  if (suppressInjected()) return;
-  const overlay = state.getOverlay();
-  if (!overlay.visible) return;
-
-  if (e.direction === 4 /* HORIZONTAL */) return;
-  const rotation = e.rotation ?? (e.amount ?? 0);
-  if (rotation === 0) return;
-
-  const { upKey = 'WheelUp', downKey = 'WheelDown' } = state.getGameSettings();
-  if (rotation > 0 && upKey === 'WheelUp') state.onOverlayNavigate(1);
-  else if (rotation < 0 && downKey === 'WheelDown') state.onOverlayNavigate(-1);
-}
 
 // ---------- 对外 API ----------
 function init(opts) {
@@ -142,7 +138,6 @@ function start() {
   uIOhook.on('keyup', onKeyUp);
   uIOhook.on('mousedown', onMouseDown);
   uIOhook.on('mouseup', onMouseUp);
-  uIOhook.on('wheel', onWheel);
   uIOhook.start();
   started = true;
 }

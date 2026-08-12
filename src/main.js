@@ -18,6 +18,8 @@ const { syncData } = require('./data-sync');
 
 const BUILTIN_DATA_DIR = path.join(__dirname, '..', 'data');
 const VERSION = app.getVersion();
+// 诊断日志：默认关闭，设置环境变量 HD2_DEBUG=1 开启（避免 app.log 噪声）
+const DEBUG = !!process.env.HD2_DEBUG;
 
 // 文件日志：console 输出同时写入 userData/app.log（排查与用户反馈用）
 let logStream = null;
@@ -133,6 +135,8 @@ function buildSequencePayload(slotIndex) {
 async function runStratagem(slotIndex) {
   const payload = buildSequencePayload(slotIndex);
   if (!payload) return { ok: false, reason: 'NO_BINDING' };
+  const startedAt = Date.now();
+  if (DEBUG) console.log(`[main] 执行战备 槽位${slotIndex} ${payload.entryId} 开始`);
   const result = await input.runMacro({
     ...payload,
     onStep: (index, seqChar) => {
@@ -140,25 +144,10 @@ async function runStratagem(slotIndex) {
       sendToMain('macro-step', { slotIndex, index, seqChar });
     },
   });
+  if (DEBUG) console.log(`[main] 执行战备 槽位${slotIndex} 结束 result=${JSON.stringify(result)} 耗时${Date.now() - startedAt}ms`);
   sendToOverlay('macro-end', { slotIndex, ...result });
   sendToMain('macro-end', { slotIndex, ...result });
   return result;
-}
-
-function navigateOverlay(dir) {
-  const len = config.data.bindings.filter((b) => b && b.stratagemId).length;
-  if (len === 0) return;
-  // 只在上/下移动，跳过空槽
-  let idx = overlaySelected;
-  for (let step = 0; step < config.data.bindings.length; step++) {
-    idx = (idx + dir + config.data.bindings.length) % config.data.bindings.length;
-    const b = config.data.bindings[idx];
-    if (b && b.stratagemId) {
-      overlaySelected = idx;
-      pushOverlayState();
-      return;
-    }
-  }
 }
 
 function runOverlaySelected() {
@@ -430,6 +419,14 @@ function registerIpc() {
         sendToMain('hotkey-captured', { slotIndex, name: null, cancelled: true });
         return;
       }
+      // 重复绑定检查：同一触发键已被其他槽位占用时，先询问用户
+      const conflictSlots = config.data.bindings
+        .map((b, i) => (i !== slotIndex && b && b.hotkey === name ? i : -1))
+        .filter((i) => i >= 0);
+      if (conflictSlots.length > 0) {
+        sendToMain('hotkey-conflict', { slotIndex, name, conflictSlots });
+        return;
+      }
       const b = config.data.bindings[slotIndex];
       if (!b) return;
       b.hotkey = name;
@@ -437,6 +434,19 @@ function registerIpc() {
       broadcastConfig();
       sendToMain('hotkey-captured', { slotIndex, name });
     });
+    return true;
+  });
+
+  // 用户确认后强制绑定（跳过重复检查，原占用槽位自动解除绑定）
+  ipcMain.handle('hotkey:force', (_e, slotIndex, name) => {
+    if (typeof slotIndex !== 'number' || typeof name !== 'string' || !config.data.bindings[slotIndex]) return false;
+    for (const b of config.data.bindings) {
+      if (b && b.hotkey === name) b.hotkey = null; // 解除原占用
+    }
+    config.data.bindings[slotIndex].hotkey = name;
+    config.save();
+    broadcastConfig();
+    sendToMain('hotkey-captured', { slotIndex, name });
     return true;
   });
 
@@ -459,13 +469,10 @@ function initHooks() {
   hooks.init({
     getBindings: () => config.data.bindings,
     getGameSettings: () => ({
-      upKey: config.data.overlay.upKey,
-      downKey: config.data.overlay.downKey,
       execKey: config.data.overlay.execKey,
     }),
     getOverlay: () => ({ visible: overlayVisible, selected: overlaySelected }),
     onTrigger: (slot) => { runStratagem(slot); },
-    onOverlayNavigate: (dir) => { navigateOverlay(dir); },
     onOverlayExec: () => { runOverlaySelected(); },
   });
   try {

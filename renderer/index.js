@@ -44,6 +44,28 @@ function toast(text) {
   t._timer = setTimeout(() => { t.hidden = true; }, 2200);
 }
 
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ---------- 模态框（Electron 渲染进程不支持原生 prompt/confirm） ----------
+let modalOk = null;
+function showModal({ title, message = '', input = false, defaultValue = '', okText = '确认', onOk }) {
+  $('modal-title').textContent = title;
+  $('modal-msg').textContent = message;
+  const inp = $('modal-input');
+  inp.hidden = !input;
+  inp.value = defaultValue;
+  $('modal-ok').textContent = okText;
+  modalOk = onOk;
+  $('modal-mask').hidden = false;
+  if (input) setTimeout(() => inp.focus(), 0);
+}
+function hideModal() {
+  $('modal-mask').hidden = true;
+  modalOk = null;
+}
+
 function entryById(id) {
   return state.db.find((e) => e.id === id) || null;
 }
@@ -120,6 +142,8 @@ function renderSlots() {
   list.innerHTML = '';
   state.config.bindings.forEach((b, i) => {
     const entry = b && b.stratagemId ? entryById(b.stratagemId) : null;
+    // 重复触发键标记（⚠ 提示用户，不阻止使用）
+    const dup = !!b && !!b.hotkey && state.config.bindings.some((o, j) => j !== i && o && o.hotkey === b.hotkey);
     const slot = document.createElement('div');
     slot.className = `slot${entry ? '' : ' empty'}${selectedSlot === i ? ' selected' : ''}${runningSlot === i ? ' running' : ''}`;
     slot.dataset.idx = i;
@@ -138,7 +162,7 @@ function renderSlots() {
         <img src="${icons[entry.icon] || ''}" alt="">
         <span class="slot-name">${entry.name.zh}</span>
       </div>
-      ${runningSlot === i ? `<div class="seq-mini">${seqIcons}</div>` : `<div class="slot-hotkey">${fmtKey(b.hotkey)}</div>`}
+      ${runningSlot === i ? `<div class="seq-mini">${seqIcons}</div>` : `<div class="slot-hotkey${dup ? ' dup' : ''}">${fmtKey(b.hotkey)}${dup ? ' ⚠' : ''}</div>`}
       <div class="slot-actions">
         <button class="danger" data-act="remove" title="移除">移除</button>
       </div>`;
@@ -194,7 +218,6 @@ const KEY_OPTIONS = [
   'Comma','Period','Slash','PageUp','PageDown','Home','End','Insert','Delete',
   'MouseMiddle','MouseSide1','MouseSide2',
 ];
-const WHEEL_OPTIONS = ['WheelUp', 'WheelDown'];
 const EXEC_OPTIONS = ['MouseMiddle', 'MouseSide1', 'MouseSide2', 'Space', 'Enter', 'KeyF', 'KeyG'];
 
 function fillSelect(el, options, value) {
@@ -220,8 +243,6 @@ function renderSettings() {
   $('ov-opacity-val').textContent = `${ov.opacity}%`;
   $('set-ovWidth').value = ov.width;
   $('set-ovHeight').value = ov.height;
-  fillSelect($('set-ovUp'), WHEEL_OPTIONS, ov.upKey);
-  fillSelect($('set-ovDown'), WHEEL_OPTIONS, ov.downKey);
   fillSelect($('set-ovExec'), EXEC_OPTIONS, ov.execKey);
 }
 
@@ -242,6 +263,107 @@ function renderSync() {
   }
 }
 
+// ---------- 预设 ----------
+function renderPresets() {
+  const list = $('preset-list');
+  list.innerHTML = '';
+  const presets = state.config.presets || [];
+  if (presets.length === 0) {
+    list.innerHTML = '<div class="preset-empty">暂无预设，保存当前 LOADOUT 以便切换</div>';
+    return;
+  }
+  presets.forEach((p, i) => {
+    const filled = (p.bindings || []).filter((b) => b && b.stratagemId).length;
+    const item = document.createElement('div');
+    item.className = 'preset-item';
+    item.innerHTML = `
+      <div class="preset-head">
+        <span class="preset-name">${escapeHtml(p.name)}</span>
+        <span class="preset-meta">${filled} 个战备 · ${new Date(p.updatedAt).toLocaleString()}</span>
+      </div>
+      <div class="preset-actions">
+        <button data-act="load" class="mini-btn">加载</button>
+        <button data-act="rename" class="mini-btn">重命名</button>
+        <button data-act="delete" class="mini-btn danger">删除</button>
+      </div>`;
+    item.querySelector('[data-act="load"]').addEventListener('click', () => loadPreset(i));
+    item.querySelector('[data-act="rename"]').addEventListener('click', () => renamePreset(i));
+    item.querySelector('[data-act="delete"]').addEventListener('click', () => deletePreset(i));
+    list.appendChild(item);
+  });
+}
+
+function savePreset() {
+  const input = $('preset-name');
+  const filled = state.config.bindings.filter((b) => b && b.stratagemId);
+  if (filled.length === 0) { toast('当前 LOADOUT 为空，无需保存'); return; }
+  const name = (input.value.trim() || `预设 ${new Date().toLocaleString()}`).slice(0, 30);
+  const presets = [...(state.config.presets || [])];
+  presets.push({
+    id: Date.now(),
+    name,
+    bindings: JSON.parse(JSON.stringify(state.config.bindings)),
+    updatedAt: new Date().toISOString(),
+  });
+  applyConfig({ presets }).then(() => {
+    input.value = '';
+    renderAll();
+    toast(`已保存预设「${name}」`);
+  });
+}
+
+function loadPreset(i) {
+  const p = (state.config.presets || [])[i];
+  if (!p) return;
+  const current = state.config.bindings.filter((b) => b && b.stratagemId).length;
+  showModal({
+    title: '加载预设',
+    message: `加载「${p.name}」将覆盖当前 LOADOUT（${current} 个战备），继续？`,
+    okText: '加载',
+    onOk: () => {
+      const slotCount = state.config.game.slotCount ?? 10;
+      const bindings = [...(p.bindings || [])];
+      while (bindings.length < slotCount) bindings.push(null);
+      bindings.length = slotCount;
+      selectedSlot = -1;
+      applyConfig({ bindings }).then(() => {
+        renderAll();
+        toast(`已加载预设「${p.name}」`);
+      });
+    },
+  });
+}
+
+function renamePreset(i) {
+  const p = (state.config.presets || [])[i];
+  if (!p) return;
+  showModal({
+    title: '重命名预设',
+    input: true,
+    defaultValue: p.name,
+    okText: '保存',
+    onOk: (val) => {
+      if (!val || !val.trim()) return;
+      const presets = (state.config.presets || []).map((x, k) => (k === i ? { ...x, name: val.trim().slice(0, 30) } : x));
+      applyConfig({ presets }).then(renderAll);
+    },
+  });
+}
+
+function deletePreset(i) {
+  const p = (state.config.presets || [])[i];
+  if (!p) return;
+  showModal({
+    title: '删除预设',
+    message: `删除预设「${p.name}」？此操作不可恢复。`,
+    okText: '删除',
+    onOk: () => {
+      const presets = (state.config.presets || []).filter((_, k) => k !== i);
+      applyConfig({ presets }).then(() => { renderAll(); toast('已删除预设'); });
+    },
+  });
+}
+
 // ---------- 状态应用 ----------
 function applyConfig(patch) {
   return api.setConfig(patch).then((cfg) => { state.config = cfg; });
@@ -252,6 +374,7 @@ function renderAll() {
   renderDetail();
   renderSettings();
   renderSync();
+  renderPresets();
 }
 
 // ---------- 事件订阅 ----------
@@ -286,6 +409,20 @@ function bindEvents() {
     if (selectedSlot >= 0) api.runStratagem(selectedSlot);
   });
 
+  $('btn-preset-save').addEventListener('click', savePreset);
+  $('preset-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') savePreset(); });
+
+  // 模态框
+  $('modal-cancel').addEventListener('click', hideModal);
+  $('modal-mask').addEventListener('click', (e) => { if (e.target === $('modal-mask')) hideModal(); });
+  $('modal-ok').addEventListener('click', () => {
+    const cb = modalOk;
+    const val = $('modal-input').value;
+    hideModal();
+    if (cb) cb(val);
+  });
+  $('modal-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('modal-ok').click(); });
+
   // 设置项变更
   const onSet = (sel, path) => {
     const [root, key] = path.split('.');
@@ -310,8 +447,6 @@ function bindEvents() {
   });
   $('set-ovWidth').addEventListener('change', (e) => api.setConfig({ overlay: { width: Number(e.target.value) } }));
   $('set-ovHeight').addEventListener('change', (e) => api.setConfig({ overlay: { height: Number(e.target.value) } }));
-  $('set-ovUp').addEventListener('change', (e) => onSet(e.target, 'overlay.upKey'));
-  $('set-ovDown').addEventListener('change', (e) => onSet(e.target, 'overlay.downKey'));
   $('set-ovExec').addEventListener('change', (e) => onSet(e.target, 'overlay.execKey'));
 
   // 绑定录制期间按 Esc 取消（窗口焦点时立即反馈；焦点不在窗口时由主进程钩子处理）
@@ -343,6 +478,16 @@ function bindEvents() {
     }
     stopRecording(true);
     toast(`已绑定 ${fmtKey(p.name)}`);
+  });
+  api.on('hotkey-conflict', (p) => {
+    const slots = p.conflictSlots.map((i) => i + 1).join('、');
+    stopRecording(false);
+    showModal({
+      title: '触发键冲突',
+      message: `触发键「${fmtKey(p.name)}」已被槽位 ${slots} 使用。仍要绑定到当前槽位？（原槽位将自动解除绑定）`,
+      okText: '仍要绑定',
+      onOk: () => api.forceHotkey(p.slotIndex, p.name),
+    });
   });
   api.on('macro-step', (p) => {
     runningSlot = p.slotIndex;

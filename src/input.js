@@ -118,11 +118,13 @@ function mouseWheel(delta) {
 let macroRunning = false;
 let macroCancelled = false;
 let macroTimer = null;
+let sleepResolve = null; // 取消宏时唤醒 sleep（避免 clearTimeout 后 Promise 永久挂起）
 const pressedKeys = new Set(); // 当前按住的原版键名（取消时恢复）
 
 function sleep(ms) {
   return new Promise((resolve) => {
-    macroTimer = setTimeout(resolve, ms);
+    sleepResolve = resolve;
+    macroTimer = setTimeout(() => { macroTimer = null; sleepResolve = null; resolve(); }, ms);
   });
 }
 
@@ -223,6 +225,8 @@ async function runMacro(payload) {
 function cancelMacro() {
   macroCancelled = true;
   if (macroTimer) { clearTimeout(macroTimer); macroTimer = null; }
+  // 唤醒正在等待的 sleep：否则宏永久挂起、isRunning 卡 true、后续按键全部失效
+  if (sleepResolve) { const r = sleepResolve; sleepResolve = null; r(); }
 }
 
 function isRunning() {

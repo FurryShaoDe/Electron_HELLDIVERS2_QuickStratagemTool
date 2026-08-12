@@ -18,11 +18,10 @@
     "width": 300,
     "height": 550,
     "style": "text",
-    "upKey": "WheelUp",
-    "downKey": "WheelDown",
     "execKey": "MouseMiddle",
     "position": null
   },
+  "presets": [],
   "schema": {
     "seqChars": [
       "W",

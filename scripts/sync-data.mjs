@@ -59,11 +59,10 @@ function main() {
       width: settings.ovWidth ?? 300,
       height: settings.ovHeight ?? 550,
       style: settings.ovStyle || 'text',
-      upKey: settings.ovUp || 'WheelUp',
-      downKey: settings.ovDown || 'WheelDown',
       execKey: settings.ovExec || 'MouseMiddle',
       position: null,
     },
+    presets: [],
     schema: {
       seqChars: ['W', 'A', 'S', 'D'],
       note: 'seq 使用 W/A/S/D（键盘物理键），发送时按游戏方向键映射换算',

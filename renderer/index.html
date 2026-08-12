@@ -39,6 +39,15 @@
       </div>
       <div id="slot-list"></div>
       <div id="loadout-hint">点击左侧战备库条目加入槽位；点击槽位选中，右侧绑定触发键</div>
+
+      <div id="preset-box" class="card">
+        <div class="panel-title">预设 <span class="preset-hint">保存 / 切换多套 LOADOUT</span></div>
+        <div class="preset-row">
+          <input id="preset-name" type="text" placeholder="预设名称（留空自动命名）">
+          <button id="btn-preset-save" class="mini-btn">保存当前</button>
+        </div>
+        <div id="preset-list"></div>
+      </div>
     </section>
 
     <!-- 右：详情 / 设置 -->
@@ -115,9 +124,7 @@
           <input type="number" id="set-ovHeight" min="300" max="900">
         </div>
         <div class="set-row">
-          <label>选择键 / 执行键</label>
-          <select id="set-ovUp"></select>
-          <select id="set-ovDown"></select>
+          <label>执行键（悬浮窗上点击选中后按下执行）</label>
           <select id="set-ovExec"></select>
         </div>
       </div>
@@ -132,6 +139,19 @@
   </main>
 
   <div id="toast" hidden></div>
+
+  <!-- 自定义模态框（Electron 渲染进程不支持原生 prompt/confirm） -->
+  <div id="modal-mask" hidden>
+    <div id="modal-box">
+      <div id="modal-title"></div>
+      <div id="modal-msg"></div>
+      <input id="modal-input" type="text" hidden>
+      <div id="modal-actions">
+        <button id="modal-cancel" class="mini-btn">取消</button>
+        <button id="modal-ok" class="mini-btn">确认</button>
+      </div>
+    </div>
+  </div>
   <script src="index.js"></script>
 </body>
 </html>
