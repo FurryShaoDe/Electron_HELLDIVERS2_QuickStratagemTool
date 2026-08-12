@@ -13,6 +13,7 @@ const EVENTS = [
   'macro-end',
   'hotkey-captured',
   'hotkey-conflict',
+  'direction-captured',
   'hotkey-cancel',
   'overlay-updated',
 ];
@@ -42,6 +43,7 @@ contextBridge.exposeInMainWorld('nativeApi', {
   // 绑定录制
   captureHotkey: (slotIndex) => ipcRenderer.invoke('hotkey:capture', slotIndex),
   forceHotkey: (slotIndex, name) => ipcRenderer.invoke('hotkey:force', slotIndex, name),
+  captureDirection: (keyName) => ipcRenderer.invoke('direction:capture', keyName),
 
   // 应用
   hideMain: () => ipcRenderer.invoke('app:hide'),

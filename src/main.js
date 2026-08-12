@@ -109,6 +109,23 @@ function ensureBindingsLength() {
   const slotCount = config.data.game.slotCount ?? 10;
   while (config.data.bindings.length < slotCount) config.data.bindings.push(null);
   if (config.data.bindings.length > slotCount) config.data.bindings.length = slotCount;
+  // 触发键独立数组（格子绑定：清空战备不丢触发键），与槽位同长
+  if (!Array.isArray(config.data.hotkeys)) config.data.hotkeys = [];
+  while (config.data.hotkeys.length < slotCount) config.data.hotkeys.push(null);
+  if (config.data.hotkeys.length > slotCount) config.data.hotkeys.length = slotCount;
+}
+
+// 旧配置迁移：bindings[i].hotkey -> hotkeys[i]（v0.2.x 之前触发键存在战备对象上）
+function migrateHotkeys() {
+  let changed = false;
+  (config.data.bindings || []).forEach((b, i) => {
+    if (b && b.hotkey) {
+      config.data.hotkeys[i] = b.hotkey;
+      delete b.hotkey;
+      changed = true;
+    }
+  });
+  if (changed) config.save();
 }
 
 // ============ 战备执行 ============
@@ -290,6 +307,7 @@ function pushOverlayState() {
     visible: overlayVisible,
     selected: overlaySelected,
     bindings: config.data.bindings,
+    hotkeys: config.data.hotkeys,
   });
 }
 
@@ -419,17 +437,15 @@ function registerIpc() {
         sendToMain('hotkey-captured', { slotIndex, name: null, cancelled: true });
         return;
       }
-      // 重复绑定检查：同一触发键已被其他槽位占用时，先询问用户
-      const conflictSlots = config.data.bindings
-        .map((b, i) => (i !== slotIndex && b && b.hotkey === name ? i : -1))
+      // 重复绑定检查：同一触发键已被其他槽位占用时，先询问用户（hotkeys 为格子独立数组）
+      const conflictSlots = config.data.hotkeys
+        .map((hk, i) => (i !== slotIndex && hk === name ? i : -1))
         .filter((i) => i >= 0);
       if (conflictSlots.length > 0) {
         sendToMain('hotkey-conflict', { slotIndex, name, conflictSlots });
         return;
       }
-      const b = config.data.bindings[slotIndex];
-      if (!b) return;
-      b.hotkey = name;
+      config.data.hotkeys[slotIndex] = name;
       config.save();
       broadcastConfig();
       sendToMain('hotkey-captured', { slotIndex, name });
@@ -440,13 +456,29 @@ function registerIpc() {
   // 用户确认后强制绑定（跳过重复检查，原占用槽位自动解除绑定）
   ipcMain.handle('hotkey:force', (_e, slotIndex, name) => {
     if (typeof slotIndex !== 'number' || typeof name !== 'string' || !config.data.bindings[slotIndex]) return false;
-    for (const b of config.data.bindings) {
-      if (b && b.hotkey === name) b.hotkey = null; // 解除原占用
+    for (let i = 0; i < config.data.hotkeys.length; i++) {
+      if (config.data.hotkeys[i] === name) config.data.hotkeys[i] = null; // 解除原占用
     }
-    config.data.bindings[slotIndex].hotkey = name;
+    config.data.hotkeys[slotIndex] = name;
     config.save();
     broadcastConfig();
     sendToMain('hotkey-captured', { slotIndex, name });
+    return true;
+  });
+
+  // 方向键映射录制：捕获下一个按键并写入 game.upKey/downKey/leftKey/rightKey
+  ipcMain.handle('direction:capture', (_e, keyName) => {
+    if (!['upKey', 'downKey', 'leftKey', 'rightKey'].includes(keyName)) return false;
+    hooks.captureNextKey((name) => {
+      if (name === null) {
+        sendToMain('direction-captured', { keyName, name: null, cancelled: true });
+        return;
+      }
+      config.data.game[keyName] = name;
+      config.save();
+      broadcastConfig();
+      sendToMain('direction-captured', { keyName, name });
+    });
     return true;
   });
 
@@ -468,6 +500,7 @@ function applyOverlaySettings(ov) {
 function initHooks() {
   hooks.init({
     getBindings: () => config.data.bindings,
+    getHotkeys: () => config.data.hotkeys,
     getGameSettings: () => ({
       execKey: config.data.overlay.execKey,
     }),
@@ -499,6 +532,7 @@ if (!app.requestSingleInstanceLock()) {
     config = new ConfigStore(path.join(userDataDir(), 'config.json'), defaults);
     config.load();
     ensureBindingsLength();
+    migrateHotkeys(); // 旧配置：bindings[i].hotkey -> hotkeys[i]
     config.save();
 
     db = loadDB();

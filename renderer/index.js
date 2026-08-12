@@ -18,8 +18,26 @@ let runningSlot = -1;
 let runningSeq = [];
 let runningStep = -1;
 
+// ---------- 撤销（Ctrl+Z，快照栈） ----------
+const UNDO_LIMIT = 50;
+let undoStack = [];
+function pushUndo() {
+  // 在 LOADOUT 操作前调用：快照 bindings + hotkeys（格子触发键）
+  undoStack.push(JSON.stringify({ bindings: state.config.bindings, hotkeys: state.config.hotkeys }));
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+}
+function undo() {
+  const snap = undoStack.pop();
+  if (!snap) { toast('没有可撤销的操作'); return; }
+  const { bindings, hotkeys } = JSON.parse(snap);
+  selectedSlot = -1;
+  applyConfig({ bindings, hotkeys }).then(() => { renderAll(); toast('已撤销'); });
+}
+
 // ---------- 工具 ----------
 function fmtKey(name) {
+  if (!name) return '未绑定';
+  if (name.includes('+')) return name.split('+').map(fmtKey).join('+'); // 组合键 Ctrl+1
   const pretty = {
     ControlLeft: 'Ctrl', ControlRight: '右Ctrl', ShiftLeft: 'Shift', ShiftRight: '右Shift',
     AltLeft: 'Alt', AltRight: '右Alt', MetaLeft: 'Win', MetaRight: '右Win',
@@ -71,8 +89,37 @@ function entryById(id) {
 }
 
 // ---------- 战备库 ----------
+function makeLibItem(e) {
+  const item = document.createElement('div');
+  item.className = 'lib-item';
+  item.innerHTML = `
+    <img src="${icons[e.icon] || ''}" alt="">
+    <span class="name">${e.name.zh}</span>
+    <span class="seq-preview">${e.seq.join('')}</span>`;
+  item.title = `${e.name.en}\n序列: ${e.seq.join(' → ')}`;
+  item.draggable = true; // 支持拖拽到 LOADOUT 槽位
+  item.addEventListener('dragstart', (ev) => {
+    ev.dataTransfer.setData('application/x-stratagem-id', e.id);
+    item.style.opacity = '0.5';
+  });
+  item.addEventListener('dragend', () => { item.style.opacity = ''; });
+  item.addEventListener('click', () => addToLoadout(e.id));
+  return item;
+}
+
 function renderLibrary() {
   const kw = $('search-input').value.trim().toLowerCase();
+  const box = $('lib-groups');
+  box.innerHTML = '';
+  // 最近使用分组（最近 10 条，搜索时不显示）
+  const recent = (state.config.recent || []).map((id) => entryById(id)).filter(Boolean);
+  if (!kw && recent.length > 0) {
+    const title = document.createElement('div');
+    title.className = 'lib-group-title recent-title';
+    title.textContent = `最近使用（${recent.length}）`;
+    box.appendChild(title);
+    for (const e of recent) box.appendChild(makeLibItem(e));
+  }
   const groups = {};
   for (const e of state.db) {
     if (kw) {
@@ -81,60 +128,81 @@ function renderLibrary() {
     }
     (groups[e.grp] = groups[e.grp] || []).push(e);
   }
-  const box = $('lib-groups');
-  box.innerHTML = '';
   for (const [grp, list] of Object.entries(groups)) {
     const title = document.createElement('div');
     title.className = 'lib-group-title';
     title.textContent = `${GROUP_LABELS[grp] || grp}（${list.length}）`;
     box.appendChild(title);
-    for (const e of list) {
-      const item = document.createElement('div');
-      item.className = 'lib-item';
-      item.innerHTML = `
-        <img src="${icons[e.icon] || ''}" alt="">
-        <span class="name">${e.name.zh}</span>
-        <span class="seq-preview">${e.seq.join('')}</span>`;
-      item.title = `${e.name.en}\n序列: ${e.seq.join(' → ')}`;
-      item.addEventListener('click', () => addToLoadout(e.id));
-      box.appendChild(item);
-    }
+    for (const e of list) box.appendChild(makeLibItem(e));
   }
   $('lib-count').textContent = state.db.length;
 }
 
 // ---------- LOADOUT ----------
-function addToLoadout(stratagemId) {
-  if (state.db.some((e) => e.id === stratagemId && state.config.bindings.some((b) => b && b.stratagemId === e.id))) {
-    toast('该战备已在列表中');
+function touchRecent(id) {
+  // 最近使用：去重、最新在前、最多 10 条
+  const recent = (state.config.recent || []).filter((x) => x !== id);
+  recent.unshift(id);
+  return recent.slice(0, 10);
+}
+
+function addToLoadout(stratagemId, targetIdx = -1) {
+  const existing = state.config.bindings.findIndex((b) => b && b.stratagemId === stratagemId);
+  if (existing >= 0) {
+    toast(`该战备已在槽位 ${existing + 1}`);
     return;
   }
-  const idx = state.config.bindings.findIndex((b) => !b);
+  const replace = targetIdx >= 0 && !!state.config.bindings[targetIdx];
+  const idx = targetIdx >= 0 ? targetIdx : state.config.bindings.findIndex((b) => !b);
   if (idx < 0) { toast('槽位已满'); return; }
+  pushUndo();
   const bindings = [...state.config.bindings];
-  bindings[idx] = { stratagemId, hotkey: null };
-  applyConfig({ bindings });
+  // 战备对象只存 stratagemId；触发键在 hotkeys[idx]（格子绑定：清空/替换战备不丢触发键）
+  bindings[idx] = { stratagemId };
   selectedSlot = idx;
-  renderAll();
-  toast(`已加入槽位 ${idx + 1}，请绑定触发键`);
+  applyConfig({ bindings, recent: touchRecent(stratagemId) }).then(() => {
+    renderAll();
+    toast(replace
+      ? `已替换槽位 ${idx + 1} 的战备（触发键已保留）`
+      : `已加入槽位 ${idx + 1}，请绑定触发键`);
+  });
 }
 
 function removeFromLoadout(idx) {
+  pushUndo();
   const bindings = [...state.config.bindings];
   bindings[idx] = null;
+  // hotkeys 不动：格子的触发键保留（清空战备不丢键）
   if (selectedSlot === idx) selectedSlot = -1;
-  applyConfig({ bindings });
-  renderAll();
+  applyConfig({ bindings }).then(() => {
+    renderAll();
+    toast(`已移除槽位 ${idx + 1} 的战备（触发键已保留）`);
+  });
 }
 
 function moveBinding(from, to) {
   if (from === to) return;
+  pushUndo();
   const bindings = [...state.config.bindings];
-  const [item] = bindings.splice(from, 1);
-  bindings.splice(to, 0, item);
+  const a = bindings[from];
+  const b = bindings[to];
+  let msg;
+  if (!b) {
+    // 目标为空：移动（源格清空，战备到目标格）
+    bindings[to] = a;
+    bindings[from] = null;
+    msg = `已移动到槽位 ${to + 1}`;
+  } else {
+    // 目标有战备：交换（两个格子的触发键各留各的，格子绑定不变）
+    bindings[from] = b;
+    bindings[to] = a;
+    msg = `已交换槽位 ${from + 1} 与 ${to + 1}`;
+  }
   selectedSlot = to;
-  applyConfig({ bindings });
-  renderAll();
+  applyConfig({ bindings }).then(() => {
+    renderAll();
+    toast(msg);
+  });
 }
 
 function renderSlots() {
@@ -142,11 +210,24 @@ function renderSlots() {
   list.innerHTML = '';
   state.config.bindings.forEach((b, i) => {
     const entry = b && b.stratagemId ? entryById(b.stratagemId) : null;
-    // 重复触发键标记（⚠ 提示用户，不阻止使用）
-    const dup = !!b && !!b.hotkey && state.config.bindings.some((o, j) => j !== i && o && o.hotkey === b.hotkey);
+    // 重复触发键标记（⚠ 提示用户，不阻止使用；hotkeys 为格子独立数组）
+    const hk = state.config.hotkeys?.[i] ?? null;
+    const dup = !!hk && (state.config.hotkeys || []).some((o, j) => j !== i && o === hk);
     const slot = document.createElement('div');
     slot.className = `slot${entry ? '' : ' empty'}${selectedSlot === i ? ' selected' : ''}${runningSlot === i ? ' running' : ''}`;
     slot.dataset.idx = i;
+    // 拖放目标：空槽与已占槽都接受战备库拖入与槽位间移动
+    slot.addEventListener('dragover', (ev) => { ev.preventDefault(); slot.style.borderColor = 'var(--yellow)'; });
+    slot.addEventListener('dragleave', () => { slot.style.borderColor = ''; });
+    slot.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      slot.style.borderColor = '';
+      // 从战备库拖入：空槽添加 / 已占槽替换（保留触发键）；槽位间拖拽 = 移动/交换
+      const stratagemId = ev.dataTransfer.getData('application/x-stratagem-id');
+      if (stratagemId) { addToLoadout(stratagemId, i); return; }
+      const from = Number(ev.dataTransfer.getData('text/plain'));
+      if (!Number.isNaN(from) && from !== i) moveBinding(from, i);
+    });
     if (!entry) {
       slot.innerHTML = `<span class="slot-idx">${i + 1}</span>+`;
       slot.addEventListener('click', () => { selectedSlot = i; renderAll(); });
@@ -162,7 +243,7 @@ function renderSlots() {
         <img src="${icons[entry.icon] || ''}" alt="">
         <span class="slot-name">${entry.name.zh}</span>
       </div>
-      ${runningSlot === i ? `<div class="seq-mini">${seqIcons}</div>` : `<div class="slot-hotkey${dup ? ' dup' : ''}">${fmtKey(b.hotkey)}${dup ? ' ⚠' : ''}</div>`}
+      ${runningSlot === i ? `<div class="seq-mini">${seqIcons}</div>` : `<div class="slot-hotkey${dup ? ' dup' : ''}">${fmtKey(hk)}${dup ? ' ⚠' : ''}</div>`}
       <div class="slot-actions">
         <button class="danger" data-act="remove" title="移除">移除</button>
       </div>`;
@@ -174,14 +255,6 @@ function renderSlots() {
     });
     slot.addEventListener('dragstart', (ev) => { ev.dataTransfer.setData('text/plain', String(i)); slot.style.opacity = '0.5'; });
     slot.addEventListener('dragend', () => { slot.style.opacity = ''; });
-    slot.addEventListener('dragover', (ev) => { ev.preventDefault(); slot.style.borderColor = 'var(--yellow)'; });
-    slot.addEventListener('dragleave', () => { slot.style.borderColor = ''; });
-    slot.addEventListener('drop', (ev) => {
-      ev.preventDefault();
-      slot.style.borderColor = '';
-      const from = Number(ev.dataTransfer.getData('text/plain'));
-      if (!Number.isNaN(from) && from !== i) moveBinding(from, i);
-    });
     list.appendChild(slot);
   });
   const filled = state.config.bindings.filter((b) => b && b.stratagemId).length;
@@ -202,7 +275,7 @@ function renderDetail() {
   $('detail-seq').innerHTML = entry.seq
     .map((ch) => `<img src="${icons[`${SEQ_CHAR_TO_ARROW[ch]}.svg`] || ''}" alt="${ch}">`)
     .join('');
-  $('btn-bind').textContent = b.hotkey ? `已绑定 ${fmtKey(b.hotkey)}` : '点击绑定';
+  $('btn-bind').textContent = b ? (state.config.hotkeys?.[selectedSlot] ? `已绑定 ${fmtKey(state.config.hotkeys[selectedSlot])}` : '点击绑定') : '点击绑定';
   $('btn-bind').classList.toggle('binding', recording);
 }
 
@@ -219,6 +292,9 @@ const KEY_OPTIONS = [
   'MouseMiddle','MouseSide1','MouseSide2',
 ];
 const EXEC_OPTIONS = ['MouseMiddle', 'MouseSide1', 'MouseSide2', 'Space', 'Enter', 'KeyF', 'KeyG'];
+const DIR_KEY_NAMES = ['upKey', 'downKey', 'leftKey', 'rightKey'];
+const DIR_KEY_LABELS = { upKey: '上', downKey: '下', leftKey: '左', rightKey: '右' };
+let dirRecordingKey = null; // 方向键录制中：'upKey' | 'downKey' | ... | null
 
 function fillSelect(el, options, value) {
   el.innerHTML = options.map((k) => `<option value="${k}">${fmtKey(k)}</option>`).join('');
@@ -230,10 +306,12 @@ function renderSettings() {
   const ov = state.config.overlay;
   fillSelect($('set-menuKey'), KEY_OPTIONS, g.menuKey);
   $('set-menuMode').value = g.menuMode;
-  fillSelect($('set-upKey'), KEY_OPTIONS, g.upKey);
-  fillSelect($('set-downKey'), KEY_OPTIONS, g.downKey);
-  fillSelect($('set-leftKey'), KEY_OPTIONS, g.leftKey);
-  fillSelect($('set-rightKey'), KEY_OPTIONS, g.rightKey);
+  // 方向键映射：按钮显示当前绑定（点击进入录制）
+  for (const key of DIR_KEY_NAMES) {
+    const btn = $(`btn-record-${key}`);
+    btn.textContent = dirRecordingKey === key ? '按下按键…' : fmtKey(g[key]);
+    btn.classList.toggle('binding', dirRecordingKey === key);
+  }
   $('set-directionOnly').checked = !!g.directionOnly;
   $('set-menuOpenDelay').value = g.menuOpenDelay;
   $('set-pressDelay').value = g.pressDelay;
@@ -282,10 +360,12 @@ function renderPresets() {
         <span class="preset-meta">${filled} 个战备 · ${new Date(p.updatedAt).toLocaleString()}</span>
       </div>
       <div class="preset-actions">
+        <button data-act="update" class="mini-btn">更新</button>
         <button data-act="load" class="mini-btn">加载</button>
         <button data-act="rename" class="mini-btn">重命名</button>
         <button data-act="delete" class="mini-btn danger">删除</button>
       </div>`;
+    item.querySelector('[data-act="update"]').addEventListener('click', () => updatePreset(i));
     item.querySelector('[data-act="load"]').addEventListener('click', () => loadPreset(i));
     item.querySelector('[data-act="rename"]').addEventListener('click', () => renamePreset(i));
     item.querySelector('[data-act="delete"]').addEventListener('click', () => deletePreset(i));
@@ -298,17 +378,57 @@ function savePreset() {
   const filled = state.config.bindings.filter((b) => b && b.stratagemId);
   if (filled.length === 0) { toast('当前 LOADOUT 为空，无需保存'); return; }
   const name = (input.value.trim() || `预设 ${new Date().toLocaleString()}`).slice(0, 30);
-  const presets = [...(state.config.presets || [])];
-  presets.push({
-    id: Date.now(),
-    name,
-    bindings: JSON.parse(JSON.stringify(state.config.bindings)),
-    updatedAt: new Date().toISOString(),
-  });
-  applyConfig({ presets }).then(() => {
-    input.value = '';
-    renderAll();
-    toast(`已保存预设「${name}」`);
+  // 同名预设：提示是否覆盖
+  const same = (state.config.presets || []).findIndex((p) => p.name === name);
+  const doSave = () => {
+    const presets = [...(state.config.presets || [])];
+    if (same >= 0) {
+      presets[same] = {
+        ...presets[same],
+        bindings: JSON.parse(JSON.stringify(state.config.bindings)),
+        updatedAt: new Date().toISOString(),
+      };
+    } else {
+      presets.push({
+        id: Date.now(),
+        name,
+        bindings: JSON.parse(JSON.stringify(state.config.bindings)),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    applyConfig({ presets }).then(() => {
+      input.value = '';
+      renderAll();
+      toast(same >= 0 ? `已覆盖预设「${name}」` : `已保存预设「${name}」`);
+    });
+  };
+  if (same >= 0) {
+    showModal({
+      title: '覆盖预设',
+      message: `已存在同名预设「${name}」，用当前 LOADOUT 覆盖它？`,
+      okText: '覆盖',
+      onOk: doSave,
+    });
+  } else {
+    doSave();
+  }
+}
+
+function updatePreset(i) {
+  const p = (state.config.presets || [])[i];
+  if (!p) return;
+  const filled = state.config.bindings.filter((b) => b && b.stratagemId);
+  if (filled.length === 0) { toast('当前 LOADOUT 为空，无需更新'); return; }
+  showModal({
+    title: '更新预设',
+    message: `用当前 LOADOUT（${filled.length} 个战备）覆盖预设「${p.name}」的内容？`,
+    okText: '更新',
+    onOk: () => {
+      const presets = (state.config.presets || []).map((x, k) => (k === i
+        ? { ...x, bindings: JSON.parse(JSON.stringify(state.config.bindings)), updatedAt: new Date().toISOString() }
+        : x));
+      applyConfig({ presets }).then(() => { renderAll(); toast(`已更新预设「${p.name}」`); });
+    },
   });
 }
 
@@ -321,6 +441,7 @@ function loadPreset(i) {
     message: `加载「${p.name}」将覆盖当前 LOADOUT（${current} 个战备），继续？`,
     okText: '加载',
     onOk: () => {
+      pushUndo();
       const slotCount = state.config.game.slotCount ?? 10;
       const bindings = [...(p.bindings || [])];
       while (bindings.length < slotCount) bindings.push(null);
@@ -386,24 +507,29 @@ function bindEvents() {
   $('btn-minimize').addEventListener('click', () => api.minimize());
   $('btn-close').addEventListener('click', () => api.hideMain());
   $('btn-clear-loadout').addEventListener('click', () => {
+    pushUndo();
     const bindings = state.config.bindings.map(() => null);
     selectedSlot = -1;
-    applyConfig({ bindings }).then(() => { renderAll(); toast('已清空'); });
+    applyConfig({ bindings }).then(() => { renderAll(); toast('已清空（格子触发键已保留）'); });
   });
 
   $('btn-bind').addEventListener('click', () => {
     if (selectedSlot < 0) return;
     if (recording) { stopRecording(false); return; }
+    pushUndo(); // 绑定操作可撤销（录制前快照）
     recording = true;
     $('btn-bind').classList.add('binding');
-    $('btn-bind').textContent = '按下任意键…';
+    $('btn-bind').textContent = '按下任意键…（支持组合）';
     $('bind-recording').hidden = false;
+    $('bind-recording').textContent = '请按下要绑定的按键…（组合键：按住 Ctrl/Alt/Shift 再按触发键；Esc 取消）';
     api.captureHotkey(selectedSlot);
   });
   $('btn-unbind').addEventListener('click', () => {
     if (selectedSlot < 0) return;
-    const bindings = [...state.config.bindings];
-    if (bindings[selectedSlot]) { bindings[selectedSlot].hotkey = null; applyConfig({ bindings }).then(renderAll); }
+    pushUndo();
+    const hotkeys = [...(state.config.hotkeys || [])];
+    hotkeys[selectedSlot] = null;
+    applyConfig({ hotkeys }).then(renderAll);
   });
   $('btn-run').addEventListener('click', () => {
     if (selectedSlot >= 0) api.runStratagem(selectedSlot);
@@ -423,6 +549,17 @@ function bindEvents() {
   });
   $('modal-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('modal-ok').click(); });
 
+  // 方向键映射录制
+  for (const key of DIR_KEY_NAMES) {
+    $(`btn-record-${key}`).addEventListener('click', () => {
+      if (dirRecordingKey === key) { dirRecordingKey = null; renderSettings(); return; }
+      pushUndo(); // 方向键绑定可撤销
+      dirRecordingKey = key;
+      renderSettings();
+      api.captureDirection(key);
+    });
+  }
+
   // 设置项变更
   const onSet = (sel, path) => {
     const [root, key] = path.split('.');
@@ -432,10 +569,6 @@ function bindEvents() {
   };
   $('set-menuKey').addEventListener('change', (e) => onSet(e.target, 'game.menuKey'));
   $('set-menuMode').addEventListener('change', (e) => onSet(e.target, 'game.menuMode'));
-  $('set-upKey').addEventListener('change', (e) => onSet(e.target, 'game.upKey'));
-  $('set-downKey').addEventListener('change', (e) => onSet(e.target, 'game.downKey'));
-  $('set-leftKey').addEventListener('change', (e) => onSet(e.target, 'game.leftKey'));
-  $('set-rightKey').addEventListener('change', (e) => onSet(e.target, 'game.rightKey'));
   $('set-directionOnly').addEventListener('change', (e) => onSet(e.target, 'game.directionOnly'));
   $('set-menuOpenDelay').addEventListener('change', (e) => onSet(e.target, 'game.menuOpenDelay'));
   $('set-pressDelay').addEventListener('change', (e) => onSet(e.target, 'game.pressDelay'));
@@ -451,10 +584,28 @@ function bindEvents() {
 
   // 绑定录制期间按 Esc 取消（窗口焦点时立即反馈；焦点不在窗口时由主进程钩子处理）
   document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !recording && !dirRecordingKey) {
+      // Ctrl+Z 全局撤销；输入框内放行原生文本撤销
+      const el = document.activeElement;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return;
+      // 若 Ctrl+Z 本身被绑定为触发键，优先触发宏（撤销让位，避免同时动作）
+      const hk = state.config.hotkeys || [];
+      const zChords = ['ControlLeft+KeyZ', 'ControlRight+KeyZ', 'MetaLeft+KeyZ', 'MetaRight+KeyZ'];
+      if (hk.some((h) => zChords.includes(h))) return;
+      e.preventDefault();
+      undo();
+      return;
+    }
     if (e.code === 'Escape' && recording) {
       e.preventDefault();
       stopRecording(false);
       toast('已取消绑定');
+    }
+    if (e.code === 'Escape' && dirRecordingKey) {
+      e.preventDefault();
+      dirRecordingKey = null;
+      renderSettings();
+      toast('已取消方向键绑定');
     }
   });
 
@@ -489,6 +640,17 @@ function bindEvents() {
       onOk: () => api.forceHotkey(p.slotIndex, p.name),
     });
   });
+  api.on('direction-captured', (p) => {
+    if (p.cancelled || !p.name) {
+      dirRecordingKey = null;
+      renderSettings();
+      toast('已取消方向键绑定');
+      return;
+    }
+    dirRecordingKey = null;
+    renderAll();
+    toast(`方向键「${DIR_KEY_LABELS[p.keyName] || p.keyName}」已绑定 ${fmtKey(p.name)}`);
+  });
   api.on('macro-step', (p) => {
     runningSlot = p.slotIndex;
     runningStep = p.index;
@@ -514,8 +676,8 @@ function stopRecording(keep) {
   $('btn-bind').classList.remove('binding');
   $('bind-recording').hidden = true;
   if (!keep) {
-    const b = state.config.bindings[selectedSlot];
-    $('btn-bind').textContent = b && b.hotkey ? `已绑定 ${fmtKey(b.hotkey)}` : '点击绑定';
+    const hk = state.config.hotkeys?.[selectedSlot];
+    $('btn-bind').textContent = hk ? `已绑定 ${fmtKey(hk)}` : '点击绑定';
   }
 }
 

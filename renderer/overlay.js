@@ -9,6 +9,7 @@ const SEQ_CHAR_TO_ARROW = { W: 'Up', S: 'Down', A: 'Left', D: 'Right' };
 let db = [];
 let icons = {};
 let bindings = [];
+let hotkeys = [];
 let selected = 0;
 let runningSlot = -1;
 let runningSeq = [];
@@ -26,6 +27,8 @@ function syncWindowSize() {
 }
 
 function fmtKey(name) {
+  if (!name) return '';
+  if (name.includes('+')) return name.split('+').map(fmtKey).join('+'); // 组合键 Ctrl+1
   const pretty = {
     ControlLeft: 'Ctrl', ShiftLeft: 'Shift', AltLeft: 'Alt', MetaLeft: 'Win',
     ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
@@ -56,7 +59,7 @@ function render() {
       <img class="icon" src="${icons[entry.icon] || ''}" alt="">
       <div class="info">
         <div class="name">${entry.name.zh}</div>
-        <div class="hotkey">${fmtKey(b.hotkey)}</div>
+        <div class="hotkey">${fmtKey(hotkeys[i])}</div>
       </div>
       <div class="seq-mini">${entry.seq
         .map((ch, k) => `<img src="${icons[`${SEQ_CHAR_TO_ARROW[ch]}.svg`] || ''}" class="${isRunning && k <= runningStep ? 'on' : ''}">`)
@@ -91,6 +94,7 @@ function bindEvents() {
 
   api.on('overlay-updated', (p) => {
     bindings = p.bindings || [];
+    hotkeys = p.hotkeys || [];
     selected = p.selected ?? 0;
     runningSlot = -1;
     render();

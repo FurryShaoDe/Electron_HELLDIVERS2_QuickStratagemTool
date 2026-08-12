@@ -84,6 +84,7 @@ body {
   padding: 4px 2px;
   position: sticky; top: 0; background: var(--bg);
 }
+.lib-group-title.recent-title { color: var(--yellow); }
 .lib-item {
   display: flex; align-items: center; gap: 8px;
   padding: 5px 8px; margin-bottom: 4px;
@@ -94,6 +95,8 @@ body {
   transition: border-color 0.15s;
 }
 .lib-item:hover { border-color: var(--yellow-dim); }
+.lib-item[draggable='true'] { cursor: grab; }
+.lib-item[draggable='true']:active { cursor: grabbing; }
 .lib-item img { width: 26px; height: 26px; object-fit: contain; flex-shrink: 0; }
 .lib-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-item .seq-preview { color: var(--text-dim); font-size: 11px; letter-spacing: 1px; }
@@ -231,6 +234,8 @@ body {
 .set-row select:focus, .set-row input:focus { border-color: var(--yellow-dim); }
 .dir-map { display: grid; grid-template-columns: 20px 1fr 20px 1fr; gap: 4px; align-items: center; width: 100%; }
 .dir-map span { color: var(--text-dim); font-size: 11px; }
+.dir-map .dir-record { flex: 1; min-width: 0; }
+.dir-record.binding { border-color: var(--red); color: var(--red); animation: blink 1s infinite; }
 .delay-row { display: flex; gap: 4px; align-items: center; width: 100%; }
 .delay-row span { color: var(--text-dim); font-size: 11px; }
 .delay-row input { width: 100%; }

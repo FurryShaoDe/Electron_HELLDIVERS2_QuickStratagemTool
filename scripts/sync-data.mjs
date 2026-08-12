@@ -63,6 +63,8 @@ function main() {
       position: null,
     },
     presets: [],
+    recent: [],
+    hotkeys: [],
     schema: {
       seqChars: ['W', 'A', 'S', 'D'],
       note: 'seq 使用 W/A/S/D（键盘物理键），发送时按游戏方向键映射换算',

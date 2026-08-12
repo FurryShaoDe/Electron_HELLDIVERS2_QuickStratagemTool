@@ -37,6 +37,7 @@ const MOUSE_BUTTON_TO_KEY_NAME = {
 
 let state = {
   getBindings: () => [],
+  getHotkeys: () => [],
   getGameSettings: () => ({}),
   getOverlay: () => ({ visible: false, selected: 0 }),
   onTrigger: () => {},
@@ -46,6 +47,37 @@ let state = {
 
 let captureCallback = null;
 let started = false;
+
+// 当前物理按住的键（组合键匹配用：hotkey 支持 'ControlLeft+KeyA' 格式）
+const pressed = new Set();
+
+// 修饰键（可作组合前缀）：Ctrl/Shift/Alt/Win
+function isModifierKey(name) {
+  return ['ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(name);
+}
+
+// 组合键匹配：hotkey 最后一段为触发键，前面为需按住的修饰键
+function matchBinding(hotkey, triggerName) {
+  const parts = hotkey.split('+');
+  if (parts[parts.length - 1] !== triggerName) return false;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!pressed.has(parts[i])) return false;
+  }
+  return true;
+}
+
+// 查找命中的槽位：组合绑定优先于单键绑定（按 Ctrl+1 时不触发单键 1）
+function findBinding(name) {
+  const hotkeys = state.getHotkeys();
+  for (let i = 0; i < hotkeys.length; i++) {
+    const hk = hotkeys[i];
+    if (hk && hk.includes('+') && matchBinding(hk, name)) return i;
+  }
+  for (let i = 0; i < hotkeys.length; i++) {
+    if (hotkeys[i] === name) return i;
+  }
+  return -1;
+}
 
 function suppressInjected(name) {
   // 仅忽略宏注入且仍按住的键；真实按键（含宏运行中再次触发）一律放行
@@ -63,6 +95,7 @@ function onKeyDown(e) {
   if (suppressInjected(name)) return;
 
   state.onInput(name);
+  pressed.add(name); // 组合键匹配/录制需要（宏注入键已被上方抑制，不会污染）
 
   // 绑定录制
   if (captureCallback) {
@@ -74,19 +107,23 @@ function onKeyDown(e) {
       return;
     }
     captureCallback = null;
-    cb(name);
+    // 组合录制：当前按住的修饰键（Ctrl/Alt/Shift/Win）+ 新按键，如 'ControlLeft+KeyA'
+    const mods = [...pressed].filter((k) => k !== name && isModifierKey(k)).sort();
+    cb(mods.length ? [...mods, name].join('+') : name);
     return;
   }
 
-  const slot = state.getBindings().findIndex((b) => b && b.hotkey === name);
+  const slot = findBinding(name);
   if (slot >= 0) {
     if (DEBUG) console.log(`[hooks] 触发槽位 ${slot}（${name}）`);
     state.onTrigger(slot);
   }
 }
 
-function onKeyUp() {
-  // 触发键执行采用"按下即触发"（原版行为），keyup 无需处理
+function onKeyUp(e) {
+  // 触发键执行采用"按下即触发"（原版行为）；此处仅维护组合键按住状态
+  const name = keyNameFromEvent(e);
+  if (name) pressed.delete(name);
 }
 
 // ---------- 鼠标 ----------
@@ -96,6 +133,7 @@ function onMouseDown(e) {
   if (suppressInjected(name)) return;
 
   state.onInput(name);
+  pressed.add(name);
 
   if (captureCallback) {
     const cb = captureCallback;
@@ -105,7 +143,8 @@ function onMouseDown(e) {
       return;
     }
     captureCallback = null;
-    cb(name);
+    const mods = [...pressed].filter((k) => k !== name && isModifierKey(k)).sort();
+    cb(mods.length ? [...mods, name].join('+') : name);
     return;
   }
 
@@ -117,14 +156,17 @@ function onMouseDown(e) {
     return;
   }
 
-  const slot = state.getBindings().findIndex((b) => b && b.hotkey === name);
+  const slot = findBinding(name);
   if (slot >= 0) {
     if (DEBUG) console.log(`[hooks] 触发槽位 ${slot}（${name}）`);
     state.onTrigger(slot);
   }
 }
 
-function onMouseUp() { /* 按下即触发，无需处理 */ }
+function onMouseUp(e) {
+  const name = MOUSE_BUTTON_TO_KEY_NAME[e.button];
+  if (name) pressed.delete(name);
+}
 
 // ---------- 对外 API ----------
 function init(opts) {
