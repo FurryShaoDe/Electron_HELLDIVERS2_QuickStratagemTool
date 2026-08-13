@@ -729,6 +729,29 @@
     "icon": "Bullet_Storm_Stratagem_Icon.svg"
   },
   {
+    "id": "wpn_meltagun",
+    "grp": "support",
+    "name": {
+      "zh": "40-K热熔枪",
+      "en": "40-KMeltagun"
+    },
+    "aliases": [
+      "热熔枪"
+    ],
+    "ocr": [
+      "热熔枪"
+    ],
+    "seq": [
+      "S",
+      "A",
+      "W",
+      "A",
+      "A",
+      "S"
+    ],
+    "icon": "40-K_Meltagun_Stratagem_Icon.svg"
+  },
+  {
     "id": "orb_precision",
     "grp": "orbital",
     "name": {

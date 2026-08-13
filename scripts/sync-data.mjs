@@ -1,42 +1,107 @@
 #!/usr/bin/env node
 /**
- * 从本地原版仓库（Oxygen7/HELLDIVERS2_QuickStratagemTool）提取数据快照：
+ * 联网同步原版仓库（Oxygen7/HELLDIVERS2_QuickStratagemTool）数据快照：
  *   - data/stratagems.json   defaultStratagemDB 数组（id/grp/name/aliases/ocr/seq/icon）
  *   - data/defaults.json     默认游戏设置（呼出战备栏键/方向键映射/延迟/悬浮窗默认值）
- *   - data/icons/*.svg       战备图标 + 方向键帽（Up/Down/Left/Right）
+ *   - data/icons/*.svg       战备图标（本地已有跳过，缺失的联网下载）
  *
- * 用法：node scripts/sync-data.mjs [原版仓库路径]
- * 可通过环境变量 UPSTREAM_REPO 覆盖仓库路径。
+ * 完全脱离本地原版仓库：数据源为 raw.githubusercontent.com（与运行时 data-sync 同一来源）。
+ * 用法：node scripts/sync-data.mjs   （需能访问 raw.githubusercontent.com，国内网络请开代理）
  */
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { fetch, ProxyAgent } from 'undici';
 
 const require = createRequire(import.meta.url);
 const { parseStratagemDB, parseGameSettings } = require('../src/parse-upstream.js');
+const { rawIndexUrl, rawIconUrl } = require('../src/data-sync.js');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
+const FETCH_TIMEOUT_MS = 20000;
+// 非战备图标的固定清单（UI 方向键帽 + 应用图标），本地缺失时也尝试联网补齐
+const EXTRA_ICONS = ['Up.svg', 'Down.svg', 'Left.svg', 'Right.svg', 'icon.ico', 'icon.png'];
 
-const upstream = process.env.UPSTREAM_REPO || process.argv[2] || 'C:/Users/ShaoDe/Desktop/Github_Project/HELLDIVERS2_QuickStratagemTool';
-const upstreamUi = join(upstream, 'ui');
-const indexHtml = join(upstreamUi, 'index.html');
+// 代理检测：环境变量优先（HTTPS_PROXY 等），其次 Windows 系统代理（注册表 Internet Settings）。
+// Node 全局 fetch 不自动走系统代理（浏览器/Electron 会），必须显式指定 dispatcher。
+function detectProxy() {
+  const env = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
+  if (env) return env;
+  try {
+    // reg query 一次只能查一个值，分两次
+    const q = (v) => execSync(
+      `reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" /v ${v}`,
+      { encoding: 'utf8', windowsHide: true }
+    );
+    const enabled = /ProxyEnable\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(q('ProxyEnable'));
+    const server = /ProxyServer\s+REG_SZ\s+(\S+)/i.exec(q('ProxyServer'));
+    if (enabled && server && parseInt(enabled[1], 16) === 1 && server[1]) {
+      const parts = server[1].split(';').map((p) => p.trim());
+      const pick = parts.find((p) => /^https?=/i.test(p)) || parts.find((p) => !p.includes('='));
+      if (pick) return `http://${pick.replace(/^https?=/i, '').replace(/^https?:\/\//, '')}`;
+    }
+  } catch { /* 无注册表访问权限等场景忽略 */ }
+  return null;
+}
 
-function main() {
-  if (!existsSync(indexHtml)) {
-    console.error(`[sync-data] 找不到原版仓库 ui/index.html: ${indexHtml}`);
-    console.error('[sync-data] 请先 clone 原版仓库到默认路径，或用 UPSTREAM_REPO 环境变量指定路径：');
-    console.error('[sync-data]   git clone https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool.git <路径>');
-    console.error('[sync-data]   $env:UPSTREAM_REPO="<路径>"; npm run sync-data');
-    process.exit(1);
+const proxyUrl = detectProxy();
+let dispatcher;
+try {
+  // 必须用 undici 包自己的 fetch + ProxyAgent（Node 内置 undici 与 npm undici 实例不兼容）
+  if (proxyUrl) dispatcher = new ProxyAgent(proxyUrl);
+} catch (err) {
+  console.warn(`[sync-data] 代理初始化失败（忽略，直连）: ${err.message}`);
+}
+if (proxyUrl) console.log(`[sync-data] 使用代理: ${proxyUrl}`);
+
+async function fetchText(url) {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'ShaoDe-HD2-Stratagem-Tool/sync-data' },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    dispatcher,
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
+  return res.text();
+}
+
+async function downloadTo(url, destPath) {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'ShaoDe-HD2-Stratagem-Tool/sync-data' },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    dispatcher,
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  writeFileSync(destPath, buf);
+  return buf.length;
+}
+
+// 限流并发下载（默认 8 路，避免一次性全开）
+async function downloadAll(items, concurrency = 8) {
+  let done = 0;
+  const queue = [...items];
+  async function worker() {
+    while (queue.length) {
+      const { url, dest } = queue.shift();
+      try {
+        await downloadTo(url, dest);
+        done++;
+      } catch (err) {
+        console.warn(`[sync-data] 图标下载失败 ${dest}: ${err.message}`);
+      }
+    }
   }
-  const html = readFileSync(indexHtml, 'utf8');
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+  return done;
+}
 
-  // 1. 提取 defaultStratagemDB 数组字面量并求值
+async function main() {
+  // 1. 联网下载 index.html 并解析
+  const html = await fetchText(rawIndexUrl());
   const cleanDB = parseStratagemDB(html);
-
-  // 2. 提取 gameSettings 默认值（对象字面量里引用了 DEFAULT_SLOT_COUNT）
   const settings = parseGameSettings(html);
 
   const defaults = {
@@ -74,46 +139,44 @@ function main() {
     },
   };
 
-  // 3. 复制 SVG 图标（战备图标 + 方向键帽）及应用图标（托盘/打包用）
-  const iconSrc = upstreamUi;
+  // 2. 图标：战备图标清单 + UI 固定清单；本地已有跳过，缺失联网下载
   const iconDst = join(ROOT, 'data', 'icons');
   mkdirSync(iconDst, { recursive: true });
-  let copied = 0;
-  for (const f of readdirSync(iconSrc)) {
-    if (f.endsWith('.svg')) {
-      copyFileSync(join(iconSrc, f), join(iconDst, f));
-      copied++;
-    }
-  }
-  for (const f of ['icon.ico', 'icon.png']) {
-    if (existsSync(join(iconSrc, f))) {
-      copyFileSync(join(iconSrc, f), join(iconDst, f));
-      copied++;
-    }
+  const wanted = new Set(cleanDB.map((e) => e.icon).filter(Boolean));
+  EXTRA_ICONS.forEach((f) => wanted.add(f));
+  const missing = [...wanted].filter((f) => !existsSync(join(iconDst, f)));
+  let downloaded = 0;
+  if (missing.length > 0) {
+    console.log(`[sync-data] 本地已有 ${wanted.size - missing.length}/${wanted.size} 个图标，下载缺失 ${missing.length} 个…`);
+    downloaded = await downloadAll(missing.map((f) => ({ url: rawIconUrl(f), dest: join(iconDst, f) })));
   }
 
-  // 4. 落盘
+  // 3. 落盘
   const dataDir = join(ROOT, 'data');
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, 'stratagems.json'), JSON.stringify(cleanDB, null, 2), 'utf8');
   writeFileSync(join(dataDir, 'defaults.json'), JSON.stringify(defaults, null, 2), 'utf8');
 
-  // 5. 校验：每个条目引用的图标必须存在于 icons/
-  const missing = cleanDB
-    .filter((e) => !statSync(join(iconDst, e.icon), { throwIfNoEntry: false }))
-    .map((e) => e.id + ' -> ' + e.icon);
+  // 4. 校验：每个条目引用的图标必须存在于 icons/
+  const stillMissing = cleanDB
+    .filter((e) => e.icon && !existsSync(join(iconDst, e.icon)))
+    .map((e) => `${e.id} -> ${e.icon}`);
 
   console.log(`[sync-data] 战备条目: ${cleanDB.length}`);
-  console.log(`[sync-data] SVG 图标: ${copied}`);
+  console.log(`[sync-data] SVG 图标: 已有 ${wanted.size - missing.length}，本次下载 ${downloaded}（共 ${wanted.size}）`);
   console.log(`[sync-data] 分组: ${[...new Set(cleanDB.map((e) => e.grp))].join(', ')}`);
   console.log(`[sync-data] 默认设置: menuKey=${defaults.game.menuKey} menuMode=${defaults.game.menuMode}`);
-  if (missing.length) {
-    console.warn(`[sync-data] 警告：以下条目图标缺失（${missing.length}）：`);
-    missing.forEach((m) => console.warn(`  - ${m}`));
+  if (stillMissing.length) {
+    console.warn(`[sync-data] 警告：以下条目图标缺失（${stillMissing.length}）：`);
+    stillMissing.forEach((m) => console.warn(`  - ${m}`));
   } else {
     console.log('[sync-data] 图标引用校验：全部通过');
   }
   console.log('[sync-data] 完成 -> data/stratagems.json, data/defaults.json, data/icons/');
 }
 
-main();
+main().catch((err) => {
+  console.error(`[sync-data] 同步失败: ${err.message}`);
+  console.error('[sync-data] 需要能访问 raw.githubusercontent.com（国内网络请开代理/VPN）');
+  process.exit(1);
+});

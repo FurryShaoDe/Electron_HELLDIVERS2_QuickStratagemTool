@@ -44,19 +44,13 @@
 ```bash
 npm install        # 安装依赖（含 koffi、uiohook-napi 原生模块，均带预编译二进制）
 npm start          # 开发模式启动（日常验证用，改代码即生效）
-npm run sync-data  # 从本地原版仓库提取数据快照（data/stratagems.json、defaults.json、icons/）
+npm run sync-data  # 联网同步原版仓库数据快照（data/stratagems.json、defaults.json、icons/）
 npm run test-hooks # 全局钩子自测（注入按键验证事件链路）
 npm run dist       # 打包完整 NSIS 安装包（dist/）
 npm run dist:dir   # 仅生成免安装版 win-unpacked（更快）
 ```
 
-> `sync-data` 前置依赖：本地需 clone 原版仓库 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool) 到默认路径，或通过环境变量 `UPSTREAM_REPO` 指定仓库路径（`node scripts/sync-data.mjs [仓库路径]` 亦可）：
->
-> ```powershell
-> git clone https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool.git
-> $env:UPSTREAM_REPO="D:\repos\HELLDIVERS2_QuickStratagemTool"
-> npm run sync-data
-> ```
+> `sync-data` 说明：联网从原版仓库 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool)（raw.githubusercontent.com，与运行时数据同步同一来源）获取数据并重建内置快照，**无需本地 clone 原版仓库**；图标仅下载本地缺失的（增量）；**自动使用系统代理或 `HTTPS_PROXY` 环境变量**。发布新版前建议执行一次刷新内置快照，让新用户首启即为最新数据；日常开发自测无需执行（本机数据由运行时自动同步维护）。
 
 打包依赖镜像（国内网络）：
 

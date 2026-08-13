@@ -50,6 +50,7 @@ let builtinIcons = new Set();
 let iconCache = new Map();
 let isQuitting = false;
 let syncInfo = { lastCheck: null, updated: false, count: null, error: null };
+let syncRunning = false; // 手动/自动同步互斥（托盘菜单同步中禁用）
 let overlayVisible = false; // 悬浮窗默认隐藏，由用户手动开启
 let overlaySelected = 0;
 let overlayLocked = false; // 锁定：完全屏蔽鼠标接触（穿透到游戏）
@@ -375,35 +376,51 @@ function createTray() {
   }
   tray = new Tray(image || nativeImage.createEmpty());
   tray.setToolTip('HD2 快速战备工具');
+  tray.on('double-click', showMainWindow);
+  refreshTrayMenu();
+}
+
+// 托盘菜单动态刷新：同步状态/悬浮窗状态变化时重建（菜单无法原地改 enabled/label）
+function refreshTrayMenu() {
+  if (!tray) return;
+  let syncLabel = '数据同步';
+  if (syncRunning) syncLabel = '数据同步（进行中…）';
+  else if (syncInfo.error) syncLabel = '数据同步（上次失败）';
+  else if (syncInfo.updated) syncLabel = '数据同步（已更新）';
+  else if (syncInfo.lastCheck) syncLabel = `数据同步（${new Date(syncInfo.lastCheck).toLocaleTimeString()}）`;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示主界面', click: showMainWindow },
     { label: overlayVisible ? '隐藏悬浮窗' : '显示悬浮窗', click: toggleOverlay },
     { type: 'separator' },
-    {
-      label: `数据同步${syncInfo.updated ? '（有新版本）' : ''}`,
-      enabled: false,
-    },
+    { label: syncLabel, enabled: !syncRunning, click: () => runDataSync() },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; hooks.stop(); app.quit(); } },
   ]));
-  tray.on('double-click', showMainWindow);
 }
 
 // ============ 数据同步 ============
 
 async function runDataSync() {
-  const result = await syncData({
-    userDataDir: userDataDir(),
-    builtinIcons,
-    onProgress: (p) => sendToMain('sync-progress', p),
-  });
-  syncInfo = { lastCheck: new Date().toISOString(), ...result };
-  if (result.updated) {
-    db = loadDB();
-    iconCache.clear();
+  if (syncRunning) return; // 同步中忽略重复触发
+  syncRunning = true;
+  refreshTrayMenu(); // 菜单显示“进行中…”并禁用
+  try {
+    const result = await syncData({
+      userDataDir: userDataDir(),
+      builtinIcons,
+      onProgress: (p) => sendToMain('sync-progress', p),
+    });
+    syncInfo = { lastCheck: new Date().toISOString(), ...result };
+    if (result.updated) {
+      db = loadDB();
+      iconCache.clear();
+    }
+    // 无论成功/失败/无更新都通知渲染层，避免界面停留在“检查中…”
+    sendToMain('sync-done', syncInfo);
+  } finally {
+    syncRunning = false;
+    refreshTrayMenu(); // 恢复可点击并更新状态 label
   }
-  // 无论成功/失败/无更新都通知渲染层，避免界面停留在“检查中…”
-  sendToMain('sync-done', syncInfo);
 }
 
 // ============ IPC ============
