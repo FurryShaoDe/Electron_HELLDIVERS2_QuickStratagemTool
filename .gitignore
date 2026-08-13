@@ -17,6 +17,7 @@ Desktop.ini
 .DS_Store
 .idea/
 .vscode/
+*.code-workspace
 
 # AI 助手工作区（本地记忆，不上传）
 .codebuddy/
