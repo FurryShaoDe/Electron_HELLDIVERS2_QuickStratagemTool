@@ -35,6 +35,23 @@ body {
   flex-shrink: 0;
 }
 body.locked #drag-bar { -webkit-app-region: no-drag; }
+/* 锁定（穿透）视觉：去掉外围黑色底与边框；主题色变红；透明度由主界面设置（--locked-opacity） */
+body.locked {
+  --yellow: #ff453a;
+  --yellow-dim: rgba(255, 69, 58, 0.35);
+}
+body.locked #shell {
+  background: transparent;
+  border-color: transparent;
+  border-left-color: transparent;
+  opacity: var(--locked-opacity, 0.5);
+}
+body.locked .stratagem-item { cursor: default; }
+
+/* 折叠：仅显示标题条 */
+body.collapsed #list-container,
+body.collapsed #seq-view,
+body.collapsed #empty-hint { display: none !important; }
 .drag-info {
   color: var(--yellow);
   font-size: 10px;
@@ -73,7 +90,7 @@ body.locked #drag-bar { -webkit-app-region: no-drag; }
   align-items: center;
   gap: 8px;
   background: rgba(0, 0, 0, 0.65);
-  border: 1.5px solid rgba(255, 232, 10, 0.25);
+  border: 1.5px solid var(--yellow-dim);
   border-radius: 6px;
   padding: 4px 8px;
   cursor: pointer;
@@ -90,6 +107,13 @@ body.locked #drag-bar { -webkit-app-region: no-drag; }
   border-color: var(--yellow);
   background: rgba(255, 232, 10, 0.25);
   box-shadow: 0 0 14px rgba(255, 232, 10, 0.6);
+}
+/* 滚轮选择关闭：不显示白色高亮选择框（仅保留悬停效果，只展示战备） */
+body.no-select .stratagem-item.selected {
+  border-color: var(--yellow-dim);
+  background: rgba(0, 0, 0, 0.65);
+  transform: none;
+  box-shadow: none;
 }
 .stratagem-item img.icon {
   width: 30px; height: 30px;
@@ -160,5 +184,5 @@ body.locked #drag-bar { -webkit-app-region: no-drag; }
 
 /* ---------- 滚动条 ---------- */
 ::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-thumb { background: rgba(255, 232, 10, 0.2); border-radius: 3px; }
+::-webkit-scrollbar-thumb { background: var(--yellow-dim); border-radius: 3px; }
 ::-webkit-scrollbar-track { background: transparent; }

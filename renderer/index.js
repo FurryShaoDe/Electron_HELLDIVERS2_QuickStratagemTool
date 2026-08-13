@@ -18,6 +18,12 @@ let runningSlot = -1;
 let runningSeq = [];
 let runningStep = -1;
 
+// 同步进行中状态（阶段文字 + 图标进度，由主进程 sync-progress 事件驱动）
+let syncWorking = false;
+let syncText = '';
+let syncIconsCurrent = 0;
+let syncIconsTotal = 0;
+
 // ---------- 撤销（Ctrl+Z，快照栈） ----------
 const UNDO_LIMIT = 50;
 let undoStack = [];
@@ -229,7 +235,9 @@ function renderSlots() {
       if (!Number.isNaN(from) && from !== i) moveBinding(from, i);
     });
     if (!entry) {
-      slot.innerHTML = `<span class="slot-idx">${i + 1}</span>+`;
+      // 空槽也展示已绑定触发键（格子绑定：清空战备不丢键，避免用户遗忘）
+      slot.innerHTML = `<span class="slot-idx">${i + 1}</span>+
+        ${hk ? `<div class="slot-hotkey${dup ? ' dup' : ''}">⌨ ${fmtKey(hk)}${dup ? ' ⚠' : ''}</div>` : ''}`;
       slot.addEventListener('click', () => { selectedSlot = i; renderAll(); });
       list.appendChild(slot);
       return;
@@ -243,7 +251,7 @@ function renderSlots() {
         <img src="${icons[entry.icon] || ''}" alt="">
         <span class="slot-name">${entry.name.zh}</span>
       </div>
-      ${runningSlot === i ? `<div class="seq-mini">${seqIcons}</div>` : `<div class="slot-hotkey${dup ? ' dup' : ''}">${fmtKey(hk)}${dup ? ' ⚠' : ''}</div>`}
+      ${runningSlot === i ? `<div class="seq-mini">${seqIcons}</div>` : `<div class="slot-hotkey${dup ? ' dup' : ''}">⌨ ${fmtKey(hk)}${dup ? ' ⚠' : ''}</div>`}
       <div class="slot-actions">
         <button class="danger" data-act="remove" title="移除">移除</button>
       </div>`;
@@ -267,7 +275,17 @@ function renderDetail() {
   const entry = b && b.stratagemId ? entryById(b.stratagemId) : null;
   $('detail-empty').hidden = !!entry;
   $('detail-body').hidden = !entry;
-  if (!entry) return;
+  if (!entry) {
+    // 空槽：显示格子绑定信息（触发键独立于战备，清空后仍保留，支持改绑/解绑）
+    const hk = state.config.hotkeys?.[selectedSlot] ?? null;
+    $('empty-slot-no').textContent = selectedSlot >= 0 ? `槽位 ${selectedSlot + 1}（空）` : '未选中战备';
+    $('empty-hk-info').hidden = !hk;
+    $('empty-hk-info').textContent = hk ? `已绑定触发键：⌨ ${fmtKey(hk)}` : '';
+    $('empty-bind').hidden = selectedSlot < 0;
+    $('empty-bind').textContent = hk ? '重新绑定' : '绑定触发键';
+    $('empty-bind').classList.toggle('binding', recording);
+    return;
+  }
 
   $('detail-icon').src = icons[entry.icon] || '';
   $('detail-name').textContent = entry.name.zh;
@@ -275,8 +293,8 @@ function renderDetail() {
   $('detail-seq').innerHTML = entry.seq
     .map((ch) => `<img src="${icons[`${SEQ_CHAR_TO_ARROW[ch]}.svg`] || ''}" alt="${ch}">`)
     .join('');
-  $('btn-bind').textContent = b ? (state.config.hotkeys?.[selectedSlot] ? `已绑定 ${fmtKey(state.config.hotkeys[selectedSlot])}` : '点击绑定') : '点击绑定';
-  $('btn-bind').classList.toggle('binding', recording);
+    $('btn-bind').textContent = state.config.hotkeys?.[selectedSlot] ? `已绑定 ${fmtKey(state.config.hotkeys[selectedSlot])}` : '点击绑定';
+    $('btn-bind').classList.toggle('binding', recording);
 }
 
 // ---------- 设置面板 ----------
@@ -295,6 +313,7 @@ const EXEC_OPTIONS = ['MouseMiddle', 'MouseSide1', 'MouseSide2', 'Space', 'Enter
 const DIR_KEY_NAMES = ['upKey', 'downKey', 'leftKey', 'rightKey'];
 const DIR_KEY_LABELS = { upKey: '上', downKey: '下', leftKey: '左', rightKey: '右' };
 let dirRecordingKey = null; // 方向键录制中：'upKey' | 'downKey' | ... | null
+let contactRecording = false; // 接触键录制中
 
 function fillSelect(el, options, value) {
   el.innerHTML = options.map((k) => `<option value="${k}">${fmtKey(k)}</option>`).join('');
@@ -319,17 +338,39 @@ function renderSettings() {
   $('set-slotCount').value = g.slotCount;
   $('set-ovOpacity').value = ov.opacity;
   $('ov-opacity-val').textContent = `${ov.opacity}%`;
+  $('set-ovLockedOpacity').value = ov.lockedOpacity ?? 50;
+  $('ov-locked-opacity-val').textContent = `${ov.lockedOpacity ?? 50}%`;
   $('set-ovWidth').value = ov.width;
   $('set-ovHeight').value = ov.height;
   fillSelect($('set-ovExec'), EXEC_OPTIONS, ov.execKey);
+  $('set-ovWheelSelect').checked = !!ov.wheelSelect;
+  // 接触键（锁定穿透时按住可操作悬浮窗）
+  const contactBtn = $('btn-record-contactKey');
+  contactBtn.textContent = contactRecording ? '按下按键…' : (ov.contactKey ? `已设 ${fmtKey(ov.contactKey)}` : '未设置');
+  contactBtn.classList.toggle('binding', contactRecording);
 }
 
 function renderSync() {
   const s = state.syncInfo;
   const el = $('sync-text');
+  const bar = $('sync-bar-wrap');
+  el.className = '';
+  if (syncWorking) {
+    // 同步进行中：显示实时阶段（图标阶段附进度条）
+    el.className = 'working';
+    el.textContent = syncText || '正在检查更新…';
+    if (syncIconsTotal > 0) {
+      bar.hidden = false;
+      $('sync-bar').style.width = `${Math.round((syncIconsCurrent / syncIconsTotal) * 100)}%`;
+    } else {
+      bar.hidden = true;
+    }
+    return;
+  }
+  bar.hidden = true;
   if (s.error) {
-    el.className = '';
-    el.textContent = `上次检查失败：${s.error}\n下次启动自动重试，本地数据不受影响。`;
+    el.className = 'err';
+    el.textContent = `检查失败：${s.error}\n下次启动自动重试，本地数据不受影响。`;
   } else if (s.updated) {
     el.className = 'ok';
     el.textContent = `已更新到最新战备数据（${s.count} 条）\n检查时间：${new Date(s.lastCheck).toLocaleTimeString()}`;
@@ -351,13 +392,23 @@ function renderPresets() {
     return;
   }
   presets.forEach((p, i) => {
-    const filled = (p.bindings || []).filter((b) => b && b.stratagemId).length;
+    const bindings = (p.bindings || []).filter((b) => b && b.stratagemId);
+    const filled = bindings.length;
+    // 战备小图标预览（hover 显示名称；最多 8 个，超出显示 +N）
+    const thumbs = bindings
+      .map((b) => entryById(b.stratagemId))
+      .filter(Boolean)
+      .slice(0, 8)
+      .map((e) => `<img src="${icons[e.icon] || ''}" title="${escapeHtml(e.name.zh)}" alt="">`)
+      .join('');
+    const more = filled > 8 ? `<span class="preset-more">+${filled - 8}</span>` : '';
     const item = document.createElement('div');
     item.className = 'preset-item';
     item.innerHTML = `
       <div class="preset-head">
         <span class="preset-name">${escapeHtml(p.name)}</span>
         <span class="preset-meta">${filled} 个战备 · ${new Date(p.updatedAt).toLocaleString()}</span>
+        <div class="preset-thumbs">${thumbs || '<span class="preset-empty-thumb">空</span>'}${more}</div>
       </div>
       <div class="preset-actions">
         <button data-act="update" class="mini-btn">更新</button>
@@ -513,17 +564,8 @@ function bindEvents() {
     applyConfig({ bindings }).then(() => { renderAll(); toast('已清空（格子触发键已保留）'); });
   });
 
-  $('btn-bind').addEventListener('click', () => {
-    if (selectedSlot < 0) return;
-    if (recording) { stopRecording(false); return; }
-    pushUndo(); // 绑定操作可撤销（录制前快照）
-    recording = true;
-    $('btn-bind').classList.add('binding');
-    $('btn-bind').textContent = '按下任意键…（支持组合）';
-    $('bind-recording').hidden = false;
-    $('bind-recording').textContent = '请按下要绑定的按键…（组合键：按住 Ctrl/Alt/Shift 再按触发键；Esc 取消）';
-    api.captureHotkey(selectedSlot);
-  });
+  $('btn-bind').addEventListener('click', startBindRecording);
+  $('empty-bind').addEventListener('click', startBindRecording);
   $('btn-unbind').addEventListener('click', () => {
     if (selectedSlot < 0) return;
     pushUndo();
@@ -560,6 +602,14 @@ function bindEvents() {
     });
   }
 
+  // 接触键录制（锁定穿透时按住可操作悬浮窗）
+  $('btn-record-contactKey').addEventListener('click', () => {
+    if (contactRecording) { contactRecording = false; renderSettings(); return; }
+    contactRecording = true;
+    renderSettings();
+    api.captureContact();
+  });
+
   // 设置项变更
   const onSet = (sel, path) => {
     const [root, key] = path.split('.');
@@ -578,9 +628,14 @@ function bindEvents() {
     $('ov-opacity-val').textContent = `${e.target.value}%`;
     api.setConfig({ overlay: { opacity: Number(e.target.value) } });
   });
+  $('set-ovLockedOpacity').addEventListener('input', (e) => {
+    $('ov-locked-opacity-val').textContent = `${e.target.value}%`;
+    api.setConfig({ overlay: { lockedOpacity: Number(e.target.value) } });
+  });
   $('set-ovWidth').addEventListener('change', (e) => api.setConfig({ overlay: { width: Number(e.target.value) } }));
   $('set-ovHeight').addEventListener('change', (e) => api.setConfig({ overlay: { height: Number(e.target.value) } }));
   $('set-ovExec').addEventListener('change', (e) => onSet(e.target, 'overlay.execKey'));
+  $('set-ovWheelSelect').addEventListener('change', (e) => onSet(e.target, 'overlay.wheelSelect'));
 
   // 绑定录制期间按 Esc 取消（窗口焦点时立即反馈；焦点不在窗口时由主进程钩子处理）
   document.addEventListener('keydown', (e) => {
@@ -616,10 +671,25 @@ function bindEvents() {
   });
   api.on('sync-done', (info) => {
     state.syncInfo = info;
-    api.getDB().then((db) => { state.db = db; });
-    api.getIcons().then((ic) => { icons = ic; });
+    syncWorking = false;
+    if (info.updated) {
+      api.getDB().then((db) => { state.db = db; });
+      api.getIcons().then((ic) => { icons = ic; });
+      renderSync();
+      toast('战备数据已更新');
+    } else if (info.error) {
+      renderSync();
+      toast('数据同步失败，已保留本地数据');
+    } else {
+      renderSync();
+    }
+  });
+  api.on('sync-progress', (p) => {
+    syncWorking = true;
+    syncText = p.text || '';
+    syncIconsCurrent = p.current ?? 0;
+    syncIconsTotal = p.total ?? 0;
     renderSync();
-    toast('战备数据已更新');
   });
   api.on('hotkey-captured', (p) => {
     if (p.cancelled || !p.name) {
@@ -651,6 +721,16 @@ function bindEvents() {
     renderAll();
     toast(`方向键「${DIR_KEY_LABELS[p.keyName] || p.keyName}」已绑定 ${fmtKey(p.name)}`);
   });
+  api.on('contact-captured', (p) => {
+    contactRecording = false;
+    if (p.cancelled || !p.name) {
+      renderSettings();
+      toast('已取消接触键设置');
+      return;
+    }
+    renderAll();
+    toast(`接触键已设为 ${fmtKey(p.name)}（锁定穿透时按住可操作悬浮窗）`);
+  });
   api.on('macro-step', (p) => {
     runningSlot = p.slotIndex;
     runningStep = p.index;
@@ -670,6 +750,18 @@ function bindEvents() {
 }
 
 let recording = false;
+
+function startBindRecording() {
+  if (selectedSlot < 0) return;
+  if (recording) { stopRecording(false); return; }
+  pushUndo(); // 绑定操作可撤销（录制前快照）
+  recording = true;
+  $('btn-bind').classList.add('binding');
+  $('btn-bind').textContent = '按下任意键…（支持组合）';
+  $('bind-recording').hidden = false;
+  $('bind-recording').textContent = '请按下要绑定的按键…（组合键：按住 Ctrl/Alt/Shift 再按触发键；Esc 取消）';
+  api.captureHotkey(selectedSlot);
+}
 
 function stopRecording(keep) {
   recording = false;

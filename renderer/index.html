@@ -54,7 +54,13 @@
     <section id="sidebar">
       <div id="detail" class="card">
         <div class="panel-title">战备详情</div>
-        <div id="detail-empty" class="placeholder">未选中战备</div>
+        <div id="detail-empty" class="placeholder">
+          <div id="empty-slot-no">未选中战备</div>
+          <div id="empty-hk-info" class="empty-hk" hidden></div>
+          <div class="detail-row empty-bind-row">
+            <button id="empty-bind" class="mini-btn bind-btn" hidden>绑定触发键</button>
+          </div>
+        </div>
         <div id="detail-body" hidden>
           <div id="detail-head">
             <img id="detail-icon" alt="">
@@ -119,6 +125,11 @@
           <span id="ov-opacity-val"></span>
         </div>
         <div class="set-row">
+          <label>锁定透明度（锁定穿透时）</label>
+          <input type="range" id="set-ovLockedOpacity" min="10" max="100" step="5">
+          <span id="ov-locked-opacity-val"></span>
+        </div>
+        <div class="set-row">
           <label>宽度 / 高度</label>
           <input type="number" id="set-ovWidth" min="220" max="500">
           <input type="number" id="set-ovHeight" min="300" max="900">
@@ -127,11 +138,19 @@
           <label>执行键（悬浮窗上点击选中后按下执行）</label>
           <select id="set-ovExec"></select>
         </div>
+        <div class="set-row">
+          <label>接触键（锁定穿透时按住可操作悬浮窗；Esc 取消）</label>
+          <button id="btn-record-contactKey" class="mini-btn">未设置</button>
+        </div>
+        <div class="set-row">
+          <label class="check"><input type="checkbox" id="set-ovWheelSelect"> 滚轮选择（悬浮窗可见时滚轮切换选中；关闭后不显示高亮框）</label>
+        </div>
       </div>
 
       <div id="sync-status" class="card">
         <div class="panel-title">数据同步</div>
         <div id="sync-text">检查中…</div>
+        <div id="sync-bar-wrap" hidden><div id="sync-bar"></div></div>
       </div>
 
       <div id="about" class="card">v<span id="app-version"></span> · 数据来源：Oxygen7/HELLDIVERS2_QuickStratagemTool</div>

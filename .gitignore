@@ -18,5 +18,8 @@ Desktop.ini
 .idea/
 .vscode/
 
+# AI 助手工作区（本地记忆，不上传）
+.codebuddy/
+
 # 运行时生成（本应用写入 userData，不落项目目录；此处兜底）
 .sync-state.json

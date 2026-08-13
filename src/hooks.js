@@ -42,7 +42,9 @@ let state = {
   getOverlay: () => ({ visible: false, selected: 0 }),
   onTrigger: () => {},
   onOverlayExec: () => {},
+  onOverlayNavigate: () => {}, // 悬浮窗滚轮选择切换（可在设置中关闭）
   onInput: () => {}, // 所有键按下（主界面绑定录制等通用用途）
+  onKeyChange: () => {}, // 所有键按下/松开状态变化（悬浮窗接触键检测等）
 };
 
 let captureCallback = null;
@@ -96,6 +98,7 @@ function onKeyDown(e) {
 
   state.onInput(name);
   pressed.add(name); // 组合键匹配/录制需要（宏注入键已被上方抑制，不会污染）
+  state.onKeyChange(name, true);
 
   // 绑定录制
   if (captureCallback) {
@@ -123,7 +126,10 @@ function onKeyDown(e) {
 function onKeyUp(e) {
   // 触发键执行采用"按下即触发"（原版行为）；此处仅维护组合键按住状态
   const name = keyNameFromEvent(e);
-  if (name) pressed.delete(name);
+  if (name) {
+    pressed.delete(name);
+    state.onKeyChange(name, false);
+  }
 }
 
 // ---------- 鼠标 ----------
@@ -134,6 +140,7 @@ function onMouseDown(e) {
 
   state.onInput(name);
   pressed.add(name);
+  state.onKeyChange(name, true);
 
   if (captureCallback) {
     const cb = captureCallback;
@@ -165,7 +172,22 @@ function onMouseDown(e) {
 
 function onMouseUp(e) {
   const name = MOUSE_BUTTON_TO_KEY_NAME[e.button];
-  if (name) pressed.delete(name);
+  if (name) {
+    pressed.delete(name);
+    state.onKeyChange(name, false);
+  }
+}
+
+// ---------- 滚轮（悬浮窗选择切换） ----------
+function onWheel(e) {
+  const overlay = state.getOverlay();
+  // 悬浮窗可见且设置开启时响应；锁定穿透不影响——钩子是全局的，不依赖窗口焦点，
+  // 锁定状态下滚轮切换选择与执行键（中键）照常工作（鼠标点击才穿透给游戏）
+  if (!overlay.visible) return;
+  if (!state.getGameSettings().wheelSelect) return;
+  // Windows 实测：uiohook rotation 符号与 SendInput delta 相反（delta=-120 下滚 -> rotation>0），
+  // 因此 rotation>0 = 下滚 = 下一个（dir=1），rotation<0 = 上滚 = 上一个（dir=-1）
+  state.onOverlayNavigate(e.rotation > 0 ? 1 : -1);
 }
 
 // ---------- 对外 API ----------
@@ -180,6 +202,7 @@ function start() {
   uIOhook.on('keyup', onKeyUp);
   uIOhook.on('mousedown', onMouseDown);
   uIOhook.on('mouseup', onMouseUp);
+  uIOhook.on('wheel', onWheel);
   uIOhook.start();
   started = true;
 }

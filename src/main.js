@@ -52,6 +52,10 @@ let isQuitting = false;
 let syncInfo = { lastCheck: null, updated: false, count: null, error: null };
 let overlayVisible = false; // 悬浮窗默认隐藏，由用户手动开启
 let overlaySelected = 0;
+let overlayLocked = false; // 锁定：完全屏蔽鼠标接触（穿透到游戏）
+// 接触键检测：锁定穿透时按住接触键可临时操作悬浮窗（组合键格式如 'ControlLeft+KeyH'）
+const heldKeys = new Set();
+let contactHeld = false;
 
 // ============ 数据加载 ============
 
@@ -167,6 +171,22 @@ async function runStratagem(slotIndex) {
   return result;
 }
 
+// 悬浮窗滚轮选择切换（跳过空槽，仅在有战备的槽位间移动）
+function navigateOverlay(dir) {
+  const len = config.data.bindings.filter((b) => b && b.stratagemId).length;
+  if (len === 0) return;
+  let idx = overlaySelected;
+  for (let step = 0; step < config.data.bindings.length; step++) {
+    idx = (idx + dir + config.data.bindings.length) % config.data.bindings.length;
+    const b = config.data.bindings[idx];
+    if (b && b.stratagemId) {
+      overlaySelected = idx;
+      pushOverlayState();
+      return;
+    }
+  }
+}
+
 function runOverlaySelected() {
   const binding = config.data.bindings[overlaySelected];
   if (binding && binding.stratagemId) runStratagem(overlaySelected);
@@ -242,6 +262,8 @@ function createOverlayWindow() {
     frame: false,
     alwaysOnTop: true,
     skipTaskbar: true,
+    // 不可聚焦：点击悬浮窗不抢游戏焦点（全屏窗口模式下不会让游戏失焦脱离）
+    focusable: false,
     resizable: false,
     movable: true,
     hasShadow: false,
@@ -302,12 +324,40 @@ function broadcastConfig() {
   sendToOverlay('config-changed', payload);
 }
 
+function applyOverlayLock(locked) {
+  overlayLocked = !!locked;
+  refreshOverlayInput();
+  pushOverlayState();
+}
+
+// 实际穿透 = 锁定且未按住接触键（接触键激活时临时解除穿透）
+function refreshOverlayInput() {
+  if (!overlayWindow) return;
+  overlayWindow.setIgnoreMouseEvents(overlayLocked && !contactHeld, { forward: true });
+}
+
+function chordActive(chord) {
+  if (!chord) return false;
+  return chord.split('+').every((k) => heldKeys.has(k));
+}
+
+function onKeyChange(name, isDown) {
+  if (isDown) heldKeys.add(name);
+  else heldKeys.delete(name);
+  const active = chordActive(config.data.overlay.contactKey);
+  if (active !== contactHeld) {
+    contactHeld = active;
+    refreshOverlayInput(); // 接触键按下/松开：切换穿透状态（锁定意图不变）
+  }
+}
+
 function pushOverlayState() {
   sendToOverlay('overlay-updated', {
     visible: overlayVisible,
     selected: overlaySelected,
     bindings: config.data.bindings,
     hotkeys: config.data.hotkeys,
+    locked: overlayLocked,
   });
 }
 
@@ -342,13 +392,18 @@ function createTray() {
 // ============ 数据同步 ============
 
 async function runDataSync() {
-  const result = await syncData({ userDataDir: userDataDir(), builtinIcons });
+  const result = await syncData({
+    userDataDir: userDataDir(),
+    builtinIcons,
+    onProgress: (p) => sendToMain('sync-progress', p),
+  });
   syncInfo = { lastCheck: new Date().toISOString(), ...result };
   if (result.updated) {
     db = loadDB();
     iconCache.clear();
-    sendToMain('sync-done', syncInfo);
   }
+  // 无论成功/失败/无更新都通知渲染层，避免界面停留在“检查中…”
+  sendToMain('sync-done', syncInfo);
 }
 
 // ============ IPC ============
@@ -406,6 +461,26 @@ function registerIpc() {
   ipcMain.handle('overlay:show', () => { showOverlay(); return true; });
   ipcMain.handle('overlay:hide', () => { hideOverlay(); return true; });
 
+  ipcMain.handle('overlay:set-locked', (_e, locked) => {
+    applyOverlayLock(!!locked);
+    return overlayLocked;
+  });
+
+  // 接触键录制（组合键，复用 hooks 录制能力）
+  ipcMain.handle('overlay:capture-contact', () => {
+    hooks.captureNextKey((name) => {
+      if (name === null) {
+        sendToMain('contact-captured', { name: null, cancelled: true });
+        return;
+      }
+      config.data.overlay.contactKey = name;
+      config.save();
+      broadcastConfig();
+      sendToMain('contact-captured', { name });
+    });
+    return true;
+  });
+
   ipcMain.handle('overlay:select', (_e, index) => {
     overlaySelected = index;
     pushOverlayState();
@@ -414,9 +489,11 @@ function registerIpc() {
 
   ipcMain.handle('overlay:resize', (_e, height) => {
     if (!overlayWindow || typeof height !== 'number') return false;
-    // 高度不超出屏幕可用区域
-    const h = Math.max(60, Math.min(Math.round(height), screen.getPrimaryDisplay().workAreaSize.height - 40));
-    overlayWindow.setSize(config.data.overlay.width || 300, h);
+    // 高度不超出屏幕可用区域（最小值 30：支持折叠为仅标题条）
+    const h = Math.max(30, Math.min(Math.round(height), screen.getPrimaryDisplay().workAreaSize.height - 40));
+    // 用 setContentSize：Windows + transparent + frame:false + resizable:false 窗口
+    // setSize 只能放大不能缩小（平台坑，探针实测），setContentSize 可正常缩小
+    overlayWindow.setContentSize(config.data.overlay.width || 300, h);
     // 窗口底部超出屏幕时上移，保持完整可见
     const workArea = screen.getDisplayMatching(overlayWindow.getBounds()).workArea;
     const [x, y] = overlayWindow.getPosition();
@@ -430,7 +507,8 @@ function registerIpc() {
   });
 
   ipcMain.handle('hotkey:capture', (_e, slotIndex) => {
-    if (typeof slotIndex !== 'number' || !config.data.bindings[slotIndex]) return false;
+    // 触发键绑定在格子上（hotkeys 独立数组），空槽也可绑定/改绑
+    if (typeof slotIndex !== 'number' || slotIndex < 0 || slotIndex >= config.data.hotkeys.length) return false;
     hooks.captureNextKey((name) => {
       if (name === null) {
         // Esc 取消录制
@@ -455,7 +533,7 @@ function registerIpc() {
 
   // 用户确认后强制绑定（跳过重复检查，原占用槽位自动解除绑定）
   ipcMain.handle('hotkey:force', (_e, slotIndex, name) => {
-    if (typeof slotIndex !== 'number' || typeof name !== 'string' || !config.data.bindings[slotIndex]) return false;
+    if (typeof slotIndex !== 'number' || typeof name !== 'string' || slotIndex < 0 || slotIndex >= config.data.hotkeys.length) return false;
     for (let i = 0; i < config.data.hotkeys.length; i++) {
       if (config.data.hotkeys[i] === name) config.data.hotkeys[i] = null; // 解除原占用
     }
@@ -490,7 +568,13 @@ function registerIpc() {
 
 function applyOverlaySettings(ov) {
   if (!overlayWindow || !ov) return;
-  if (ov.width && ov.height) overlayWindow.setSize(ov.width, ov.height);
+  // config:set 传入的是单字段补丁（如只改宽度时 ov.height 为 undefined），
+  // 用当前内容尺寸补全后 setContentSize（避免 setSize 在透明无边框窗口无法缩小；
+  // 用 getContentSize 而非 getSize：外框含 1px 透明边，逐次补丁会累积漂移）
+  if (ov.width !== undefined || ov.height !== undefined) {
+    const [cw, ch] = overlayWindow.getContentSize();
+    overlayWindow.setContentSize(ov.width ?? cw, ov.height ?? ch);
+  }
   if (typeof ov.opacity === 'number') overlayWindow.setOpacity(ov.opacity / 100);
   if (overlayVisible) showOverlay();
 }
@@ -503,10 +587,13 @@ function initHooks() {
     getHotkeys: () => config.data.hotkeys,
     getGameSettings: () => ({
       execKey: config.data.overlay.execKey,
+      wheelSelect: config.data.overlay.wheelSelect,
     }),
-    getOverlay: () => ({ visible: overlayVisible, selected: overlaySelected }),
+    getOverlay: () => ({ visible: overlayVisible, selected: overlaySelected, locked: overlayLocked }),
     onTrigger: (slot) => { runStratagem(slot); },
     onOverlayExec: () => { runOverlaySelected(); },
+    onOverlayNavigate: (dir) => { navigateOverlay(dir); },
+    onKeyChange,
   });
   try {
     hooks.start();

@@ -9,10 +9,12 @@ const { contextBridge, ipcRenderer } = require('electron');
 const EVENTS = [
   'config-changed',
   'sync-done',
+  'sync-progress',
   'macro-step',
   'macro-end',
   'hotkey-captured',
   'hotkey-conflict',
+  'contact-captured',
   'direction-captured',
   'hotkey-cancel',
   'overlay-updated',
@@ -39,6 +41,8 @@ contextBridge.exposeInMainWorld('nativeApi', {
   overlayHide: () => ipcRenderer.invoke('overlay:hide'),
   overlaySelect: (index) => ipcRenderer.invoke('overlay:select', index),
   overlayResize: (height) => ipcRenderer.invoke('overlay:resize', height),
+  overlaySetLocked: (locked) => ipcRenderer.invoke('overlay:set-locked', locked),
+  captureContact: () => ipcRenderer.invoke('overlay:capture-contact'),
 
   // 绑定录制
   captureHotkey: (slotIndex) => ipcRenderer.invoke('hotkey:capture', slotIndex),

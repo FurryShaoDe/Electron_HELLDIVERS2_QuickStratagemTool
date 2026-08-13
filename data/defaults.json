@@ -15,10 +15,13 @@
   },
   "overlay": {
     "opacity": 100,
+    "lockedOpacity": 50,
     "width": 300,
     "height": 550,
     "style": "text",
     "execKey": "MouseMiddle",
+    "contactKey": null,
+    "wheelSelect": false,
     "position": null
   },
   "presets": [],

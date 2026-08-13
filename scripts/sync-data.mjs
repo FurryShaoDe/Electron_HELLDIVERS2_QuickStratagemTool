@@ -56,10 +56,13 @@ function main() {
     },
     overlay: {
       opacity: settings.ovOpacity ?? 100,
+      lockedOpacity: 50,
       width: settings.ovWidth ?? 300,
       height: settings.ovHeight ?? 550,
       style: settings.ovStyle || 'text',
       execKey: settings.ovExec || 'MouseMiddle',
+      contactKey: null,
+      wheelSelect: false,
       position: null,
     },
     presets: [],
