@@ -18,12 +18,11 @@ import { fetch, ProxyAgent } from 'undici';
 const require = createRequire(import.meta.url);
 const { parseStratagemDB, parseGameSettings } = require('../src/parse-upstream.js');
 const { rawIndexUrl, rawIconUrl } = require('../src/data-sync.js');
+const { EXTRA_ICONS } = require('../src/constants.js');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 const FETCH_TIMEOUT_MS = 20000;
-// 非战备图标的固定清单（UI 方向键帽 + 应用图标），本地缺失时也尝试联网补齐
-const EXTRA_ICONS = ['Up.svg', 'Down.svg', 'Left.svg', 'Right.svg', 'icon.ico', 'icon.png'];
 
 // 代理检测：环境变量优先（HTTPS_PROXY 等），其次 Windows 系统代理（注册表 Internet Settings）。
 // Node 全局 fetch 不自动走系统代理（浏览器/Electron 会），必须显式指定 dispatcher。
@@ -118,6 +117,8 @@ async function main() {
       pressDelay: settings.pressDelay ?? 10,
       intervalDelay: settings.intervalDelay ?? 10,
       slotCount: settings.slotCount ?? 10,
+      // 投掷键为本工具扩展功能，上游无此配置，固定默认鼠标左键
+      throwKey: 'MouseLeft',
     },
     overlay: {
       opacity: settings.ovOpacity ?? 100,

@@ -1,7 +1,7 @@
 {
   "name": "shao-de-hell-divers-2-quick-stratagem-tool",
   "productName": "HD2 Quick Stratagem Tool",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "HELLDIVERS 2 快速战备输入工具（Electron 版，参考 Oxygen7/HELLDIVERS2_QuickStratagemTool）",
   "main": "src/main.js",
   "author": "ShaoDe",
@@ -10,6 +10,7 @@
     "start": "electron .",
     "sync-data": "node scripts/sync-data.mjs",
     "test-hooks": "node scripts/test-hooks.cjs",
+    "check": "node scripts/syntax-check.cjs",
     "dist": "electron-builder --win nsis",
     "dist:dir": "electron-builder --win dir",
     "test": "node --test test/"

@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装依赖（koffi/uiohook-napi 带预编译二进制）
+        run: npm ci
+
+      - name: 单元测试
+        run: npm test
+
+      - name: 全量语法检查
+        run: npm run check
+
+      - name: 校验内置战备数据可解析
+        run: node -e "const d=require('./data/stratagems.json'); if(!Array.isArray(d)||d.length<50) throw new Error('stratagems.json 异常'); console.log('stratagems:', d.length)"

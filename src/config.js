@@ -48,10 +48,6 @@ class ConfigStore {
     }
   }
 
-  get() {
-    return this.data;
-  }
-
   set(patch) {
     this.data = deepMerge(this.data, patch);
     this.save();

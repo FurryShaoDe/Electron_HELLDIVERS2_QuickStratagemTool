@@ -170,6 +170,18 @@ body {
 .seq-row { display: flex; gap: 4px; padding: 8px 0; }
 .seq-row img { width: 22px; height: 22px; opacity: 0.35; }
 .seq-row img.on { opacity: 1; }
+/* 投掷键标记：执行动画尾部的“点击投掷”徽标（槽位迷你序列 / 详情序列共用） */
+.seq-throw {
+  font-size: 10px;
+  color: var(--yellow);
+  border: 1px solid var(--yellow-dim);
+  border-radius: 4px;
+  padding: 1px 5px;
+  align-self: center;
+  white-space: nowrap;
+  opacity: 0.4;
+}
+.seq-throw.on { opacity: 1; }
 .detail-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .detail-label { color: var(--text-dim); flex: 1; }
 .mini-btn {

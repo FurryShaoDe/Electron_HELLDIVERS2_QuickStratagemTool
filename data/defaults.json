@@ -11,7 +11,8 @@
     "menuOpenDelay": 100,
     "pressDelay": 10,
     "intervalDelay": 10,
-    "slotCount": 10
+    "slotCount": 10,
+    "throwKey": "MouseLeft"
   },
   "overlay": {
     "opacity": 100,

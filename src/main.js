@@ -15,6 +15,7 @@ const { ConfigStore } = require('./config');
 const input = require('./input');
 const hooks = require('./hooks');
 const { syncData } = require('./data-sync');
+const { EXTRA_ICONS } = require('./constants');
 
 const BUILTIN_DATA_DIR = path.join(__dirname, '..', 'data');
 const VERSION = app.getVersion();
@@ -22,10 +23,16 @@ const VERSION = app.getVersion();
 const DEBUG = !!process.env.HD2_DEBUG;
 
 // 文件日志：console 输出同时写入 userData/app.log（排查与用户反馈用）
+// 轮转：超过 LOG_MAX_BYTES 时把旧日志改名为 app.log.old（覆盖上一次），防止无限膨胀
+const LOG_MAX_BYTES = 1024 * 1024; // 1MB
 let logStream = null;
 function initFileLog() {
   try {
-    logStream = fs.createWriteStream(path.join(app.getPath('userData'), 'app.log'), { flags: 'a' });
+    const logPath = path.join(app.getPath('userData'), 'app.log');
+    try {
+      if (fs.statSync(logPath).size > LOG_MAX_BYTES) fs.renameSync(logPath, `${logPath}.old`);
+    } catch { /* 无旧日志或轮转失败均忽略 */ }
+    logStream = fs.createWriteStream(logPath, { flags: 'a' });
     for (const m of ['log', 'warn', 'error']) {
       const orig = console[m];
       console[m] = (...args) => {
@@ -150,6 +157,7 @@ function buildSequencePayload(slotIndex) {
     menuOpenDelay: g.menuOpenDelay,
     pressDelay: g.pressDelay,
     intervalDelay: g.intervalDelay,
+    throwKey: g.throwKey || null, // 投掷键：方向序列后自动点击（丢出战备球），null=不投掷
     entryId: entry.id,
   };
 }
@@ -222,6 +230,7 @@ function createMainWindow() {
   });
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   attachRenderLog(mainWindow, 'main');
+  attachNavGuard(mainWindow);
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('close', (e) => {
     if (!isQuitting) {
@@ -278,6 +287,7 @@ function createOverlayWindow() {
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
   overlayWindow.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
   attachRenderLog(overlayWindow, 'overlay');
+  attachNavGuard(overlayWindow);
   overlayWindow.on('move', () => {
     if (!overlayWindow) return;
     const [x, y] = overlayWindow.getPosition();
@@ -309,6 +319,18 @@ function attachRenderLog(win, tag) {
   });
   win.webContents.on('render-process-gone', (_e, details) => {
     console.error(`[render:${tag}] 进程异常: ${details.reason}`);
+  });
+}
+
+// 导航防御（Electron 安全基线）：渲染层只允许加载本地 file:// 页面，
+// 拒绝一切外部导航与 window.open（当前页面无外部链接，属纵深防御）
+function attachNavGuard(win) {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) {
+      console.warn(`[nav] 已阻止非本地导航: ${url}`);
+      e.preventDefault();
+    }
   });
 }
 
@@ -400,12 +422,25 @@ function refreshTrayMenu() {
 
 // ============ 数据同步 ============
 
+// 同步失败自动重试：启动检查失败（网络/代理问题）后 30 分钟重试一次，成功即停
+const SYNC_RETRY_MS = 30 * 60 * 1000;
+let syncRetryTimer = null;
+function scheduleSyncRetry() {
+  if (syncRetryTimer) clearTimeout(syncRetryTimer);
+  syncRetryTimer = setTimeout(() => {
+    syncRetryTimer = null;
+    runDataSync();
+  }, SYNC_RETRY_MS);
+  if (DEBUG) console.log(`[main] 数据同步失败，${SYNC_RETRY_MS / 60000} 分钟后自动重试`);
+}
+
 async function runDataSync() {
   if (syncRunning) return; // 同步中忽略重复触发
   syncRunning = true;
   refreshTrayMenu(); // 菜单显示“进行中…”并禁用
+  let result = null;
   try {
-    const result = await syncData({
+    result = await syncData({
       userDataDir: userDataDir(),
       builtinIcons,
       onProgress: (p) => sendToMain('sync-progress', p),
@@ -421,6 +456,8 @@ async function runDataSync() {
     syncRunning = false;
     refreshTrayMenu(); // 恢复可点击并更新状态 label
   }
+  // 失败（网络问题）时安排自动重试；"已最新"（updated:false 无 error）不重试
+  if (result && result.error) scheduleSyncRetry();
 }
 
 // ============ IPC ============
@@ -437,9 +474,9 @@ function registerIpc() {
   ipcMain.handle('db:get', () => db);
 
   ipcMain.handle('icons:get-all', () => {
-    // 战备图标 + 方向键帽（悬浮窗/序列预览用）+ 应用图标（标题栏/托盘用）
-    const EXTRA_ICONS = ['Up.svg', 'Down.svg', 'Left.svg', 'Right.svg', 'icon.png'];
-    const names = new Set([...db.map((e) => e.icon).filter(Boolean), ...EXTRA_ICONS]);
+    // 战备图标 + 方向键帽（悬浮窗/序列预览用）+ 应用图标（标题栏/托盘用）；
+    // 清单来自共享常量 src/constants.js（全量含 icon.ico，渲染层只需 PNG 子集）
+    const names = new Set([...db.map((e) => e.icon).filter(Boolean), ...EXTRA_ICONS.filter((f) => f !== 'icon.ico')]);
     const out = {};
     for (const name of names) {
       const url = getIconDataUrl(name);

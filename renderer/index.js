@@ -41,23 +41,12 @@ function undo() {
 }
 
 // ---------- 工具 ----------
+// 触发键显示：组合键递归展开；单个键名由共享脚本 renderer/keyfmt.js 的 formatKeyName 统一格式化
+// （主界面与悬浮窗共用同一份表，单一来源，避免双份拷贝漂移）
 function fmtKey(name) {
   if (!name) return '未绑定';
   if (name.includes('+')) return name.split('+').map(fmtKey).join('+'); // 组合键 Ctrl+1
-  const pretty = {
-    ControlLeft: 'Ctrl', ControlRight: '右Ctrl', ShiftLeft: 'Shift', ShiftRight: '右Shift',
-    AltLeft: 'Alt', AltRight: '右Alt', MetaLeft: 'Win', MetaRight: '右Win',
-    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
-    Escape: 'Esc', Space: '空格', Enter: '回车', Tab: 'Tab', CapsLock: 'CapsLock',
-    Backspace: '退格', Delete: 'Del', Insert: 'Ins', ContextMenu: '菜单键',
-    MouseMiddle: '中键', MouseSide1: '侧键1', MouseSide2: '侧键2',
-    WheelUp: '滚轮上', WheelDown: '滚轮下', PageUp: 'PgUp', PageDown: 'PgDn',
-  };
-  if (pretty[name]) return pretty[name];
-  if (/^Key[A-Z]$/.test(name)) return name.slice(3);
-  if (/^Digit\d$/.test(name)) return name.slice(5);
-  if (/^Numpad\d$/.test(name)) return `小键盘${name.slice(6)}`;
-  return name || '未绑定';
+  return formatKeyName(name) || '未绑定';
 }
 
 function toast(text) {
@@ -68,9 +57,7 @@ function toast(text) {
   t._timer = setTimeout(() => { t.hidden = true; }, 2200);
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
+// escapeHtml 由共享脚本 renderer/keyfmt.js 提供（主界面与悬浮窗共用）
 
 // ---------- 模态框（Electron 渲染进程不支持原生 prompt/confirm） ----------
 let modalOk = null;
@@ -100,9 +87,9 @@ function makeLibItem(e) {
   item.className = 'lib-item';
   item.innerHTML = `
     <img src="${icons[e.icon] || ''}" alt="">
-    <span class="name">${e.name.zh}</span>
+    <span class="name">${escapeHtml(e.name.zh)}</span>
     <span class="seq-preview">${e.seq.join('')}</span>`;
-  item.title = `${e.name.en}\n序列: ${e.seq.join(' → ')}`;
+  item.title = `${escapeHtml(e.name.en)}\n序列: ${e.seq.join(' → ')}`;
   item.draggable = true; // 支持拖拽到 LOADOUT 槽位
   item.addEventListener('dragstart', (ev) => {
     ev.dataTransfer.setData('application/x-stratagem-id', e.id);
@@ -237,21 +224,26 @@ function renderSlots() {
     if (!entry) {
       // 空槽也展示已绑定触发键（格子绑定：清空战备不丢键，避免用户遗忘）
       slot.innerHTML = `<span class="slot-idx">${i + 1}</span>+
-        ${hk ? `<div class="slot-hotkey${dup ? ' dup' : ''}">⌨ ${fmtKey(hk)}${dup ? ' ⚠' : ''}</div>` : ''}`;
+        ${hk ? `<div class="slot-hotkey${dup ? ' dup' : ''}">⌨ ${escapeHtml(fmtKey(hk))}${dup ? ' ⚠' : ''}</div>` : ''}`;
       slot.addEventListener('click', () => { selectedSlot = i; renderAll(); });
       list.appendChild(slot);
       return;
     }
+    // 执行动画：方向序列图标 + 投掷键标记（投掷步 index = seq.length，点亮于最后）
+    const throwKey = state.config.game.throwKey || '';
+    const throwMark = throwKey
+      ? `<span class="seq-throw${runningStep >= runningSeq.length ? ' on' : ''}">${escapeHtml(fmtKey(throwKey))}</span>`
+      : '';
     const seqIcons = runningSlot === i
-      ? runningSeq.map((ch, k) => `<img src="${icons[`${SEQ_CHAR_TO_ARROW[ch]}.svg`] || ''}" style="opacity:${k <= runningStep ? 1 : 0.35}">`).join('')
+      ? runningSeq.map((ch, k) => `<img src="${icons[`${SEQ_CHAR_TO_ARROW[ch]}.svg`] || ''}" style="opacity:${k <= runningStep ? 1 : 0.35}">`).join('') + throwMark
       : '';
     slot.innerHTML = `
       <span class="slot-idx">${i + 1}</span>
       <div class="slot-head">
         <img src="${icons[entry.icon] || ''}" alt="">
-        <span class="slot-name">${entry.name.zh}</span>
+        <span class="slot-name">${escapeHtml(entry.name.zh)}</span>
       </div>
-      ${runningSlot === i ? `<div class="seq-mini">${seqIcons}</div>` : `<div class="slot-hotkey${dup ? ' dup' : ''}">⌨ ${fmtKey(hk)}${dup ? ' ⚠' : ''}</div>`}
+      ${runningSlot === i ? `<div class="seq-mini">${seqIcons}</div>` : `<div class="slot-hotkey${dup ? ' dup' : ''}">⌨ ${escapeHtml(fmtKey(hk))}${dup ? ' ⚠' : ''}</div>`}
       <div class="slot-actions">
         <button class="danger" data-act="remove" title="移除">移除</button>
       </div>`;
@@ -292,23 +284,19 @@ function renderDetail() {
   $('detail-en').textContent = entry.name.en;
   $('detail-seq').innerHTML = entry.seq
     .map((ch) => `<img src="${icons[`${SEQ_CHAR_TO_ARROW[ch]}.svg`] || ''}" alt="${ch}">`)
-    .join('');
+    .join('')
+    // 投掷键标记（执行到投掷步时点亮）
+    + ((state.config.game.throwKey || '')
+      ? `<span class="seq-throw" title="投掷键：序列后自动点击">${escapeHtml(fmtKey(state.config.game.throwKey))}</span>`
+      : '');
     $('btn-bind').textContent = state.config.hotkeys?.[selectedSlot] ? `已绑定 ${fmtKey(state.config.hotkeys[selectedSlot])}` : '点击绑定';
     $('btn-bind').classList.toggle('binding', recording);
 }
 
 // ---------- 设置面板 ----------
-const KEY_OPTIONS = [
-  'KeyA','KeyB','KeyC','KeyD','KeyE','KeyF','KeyG','KeyH','KeyI','KeyJ','KeyK','KeyL','KeyM',
-  'KeyN','KeyO','KeyP','KeyQ','KeyR','KeyS','KeyT','KeyU','KeyV','KeyW','KeyX','KeyY','KeyZ',
-  'Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9','Digit0',
-  'F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12',
-  'ControlLeft','ControlRight','ShiftLeft','ShiftRight','AltLeft','AltRight','MetaLeft','MetaRight',
-  'ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Enter','Tab','CapsLock','Escape',
-  'Backquote','Minus','Equal','BracketLeft','BracketRight','Backslash','Semicolon','Quote',
-  'Comma','Period','Slash','PageUp','PageDown','Home','End','Insert','Delete',
-  'MouseMiddle','MouseSide1','MouseSide2',
-];
+// 呼出战备栏键选项 = 共享脚本 KEY_NAMES（与 keymap 键表一致，见 renderer/keyfmt.js）
+// 去掉鼠标左右键：作为"按住呼出"的菜单键易误触（左/右键仅用于投掷键等场景）
+const KEY_OPTIONS = KEY_NAMES.filter((k) => k !== 'MouseLeft' && k !== 'MouseRight');
 const EXEC_OPTIONS = ['MouseMiddle', 'MouseSide1', 'MouseSide2', 'Space', 'Enter', 'KeyF', 'KeyG'];
 const DIR_KEY_NAMES = ['upKey', 'downKey', 'leftKey', 'rightKey'];
 const DIR_KEY_LABELS = { upKey: '上', downKey: '下', leftKey: '左', rightKey: '右' };
@@ -319,6 +307,16 @@ function fillSelect(el, options, value) {
   el.innerHTML = options.map((k) => `<option value="${k}">${fmtKey(k)}</option>`).join('');
   el.value = value;
 }
+
+// 投掷键选项（{value,label} 对）：空值 = 不自动投掷
+const THROW_OPTIONS = [
+  { value: '', label: '无（不自动投掷）' },
+  { value: 'MouseLeft', label: '鼠标左键' },
+  { value: 'MouseRight', label: '鼠标右键' },
+  { value: 'MouseMiddle', label: '鼠标中键' },
+  { value: 'MouseSide1', label: '侧键1' },
+  { value: 'MouseSide2', label: '侧键2' },
+];
 
 function renderSettings() {
   const g = state.config.game;
@@ -336,6 +334,10 @@ function renderSettings() {
   $('set-pressDelay').value = g.pressDelay;
   $('set-intervalDelay').value = g.intervalDelay;
   $('set-slotCount').value = g.slotCount;
+  // 投掷键（固定选项，不走 fmtKey）
+  const throwSel = $('set-throwKey');
+  throwSel.innerHTML = THROW_OPTIONS.map((o) => `<option value="${o.value}">${o.label}</option>`).join('');
+  throwSel.value = g.throwKey || '';
   $('set-ovOpacity').value = ov.opacity;
   $('ov-opacity-val').textContent = `${ov.opacity}%`;
   $('set-ovLockedOpacity').value = ov.lockedOpacity ?? 50;
@@ -624,6 +626,7 @@ function bindEvents() {
   $('set-pressDelay').addEventListener('change', (e) => onSet(e.target, 'game.pressDelay'));
   $('set-intervalDelay').addEventListener('change', (e) => onSet(e.target, 'game.intervalDelay'));
   $('set-slotCount').addEventListener('change', (e) => onSet(e.target, 'game.slotCount'));
+  $('set-throwKey').addEventListener('change', (e) => onSet(e.target, 'game.throwKey'));
   $('set-ovOpacity').addEventListener('input', (e) => {
     $('ov-opacity-val').textContent = `${e.target.value}%`;
     api.setConfig({ overlay: { opacity: Number(e.target.value) } });
@@ -738,6 +741,9 @@ function bindEvents() {
     if (selectedSlot === p.slotIndex) {
       const imgs = $('detail-seq').querySelectorAll('img');
       imgs.forEach((img, k) => img.classList.toggle('on', k <= p.index));
+      // 投掷步（index = seq.length）：点亮投掷标记
+      const mark = $('detail-seq').querySelector('.seq-throw');
+      if (mark) mark.classList.toggle('on', p.index >= runningSeq.length);
     }
     renderSlots();
   });

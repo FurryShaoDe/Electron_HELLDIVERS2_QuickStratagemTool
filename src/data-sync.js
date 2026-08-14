@@ -21,6 +21,8 @@ const BRANCH = 'main';
 const USER_AGENT = 'ShaoDe-HD2-Stratagem-Tool/0.1.0';
 // 网络超时：raw 下载无响应时中止（避免 UI 长时间停留在“检查中”）
 const FETCH_TIMEOUT_MS = 20000;
+// 诊断日志：默认关闭，设置环境变量 HD2_DEBUG=1 开启（与 main/hooks 一致，避免 app.log 噪声）
+const DEBUG = !!process.env.HD2_DEBUG;
 
 // 主进程 fetch：优先 Electron net.fetch（Chromium 网络栈，自动走系统代理），
 // 纯 Node 环境（测试/脚本）回退全局 fetch。
@@ -110,7 +112,7 @@ async function syncData(opts) {
         localIcons.add(entry.icon);
         icons++;
       } catch (err) {
-        console.warn(`[data-sync] 图标下载失败 ${entry.icon}: ${err.message}`);
+        if (DEBUG) console.warn(`[data-sync] 图标下载失败 ${entry.icon}: ${err.message}`);
       }
     }
 
@@ -121,10 +123,10 @@ async function syncData(opts) {
     state = { hash, updatedAt: new Date().toISOString(), count: db.length };
     fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
 
-    console.log(`[data-sync] 更新完成: ${db.length} 条战备, 新增图标 ${icons} 个`);
+    if (DEBUG) console.log(`[data-sync] 更新完成: ${db.length} 条战备, 新增图标 ${icons} 个`);
     return { updated: true, count: db.length, icons };
   } catch (err) {
-    console.warn(`[data-sync] 检查更新失败（保留本地快照）: ${err.message}`);
+    if (DEBUG) console.warn(`[data-sync] 检查更新失败（保留本地快照）: ${err.message}`);
     return { updated: false, error: err.message };
   }
 }

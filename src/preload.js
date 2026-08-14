@@ -16,7 +16,6 @@ const EVENTS = [
   'hotkey-conflict',
   'contact-captured',
   'direction-captured',
-  'hotkey-cancel',
   'overlay-updated',
 ];
 

@@ -76,6 +76,8 @@ const KEY_NAME_TO_SCANCODE = (() => {
 // ---------- 鼠标键（不走键盘 scancode） ----------
 // kind -> 键名；input.js 用 kind 决定鼠标事件参数
 const MOUSE_KEYS = {
+  MouseLeft: 'left',
+  MouseRight: 'right',
   MouseMiddle: 'middle',
   MouseSide1: 'side1',
   MouseSide2: 'side2',
@@ -88,11 +90,6 @@ const MOUSE_KEYS = {
 // 已对照 libuiohook/include/uiohook.h 与 windows/input_hook.c 逐一核对。
 const UIOHOOK_MOUSE_BUTTON = {
   Left: 1, Right: 2, Middle: 3, Side1: 4, Side2: 5,
-};
-const MOUSE_KEY_TO_UIOHOOK_BUTTON = {
-  MouseMiddle: UIOHOOK_MOUSE_BUTTON.Middle,
-  MouseSide1: UIOHOOK_MOUSE_BUTTON.Side1,
-  MouseSide2: UIOHOOK_MOUSE_BUTTON.Side2,
 };
 
 function isKeyboardKey(name) {
@@ -107,40 +104,9 @@ function keyNameToScanCode(name) {
   return KEY_NAME_TO_SCANCODE[name];
 }
 
-// 监听侧：键名 -> uiohook keycode（即 scancode）；ContextMenu 等 uiohook 不支持的返回 null
-function keyNameToUiohook(name) {
-  if (isMouseKey(name)) {
-    if (name === 'WheelUp' || name === 'WheelDown') return null; // 滚轮单独处理
-    return MOUSE_KEY_TO_UIOHOOK_BUTTON[name];
-  }
-  return KEY_NAME_TO_SCANCODE[name] ?? null;
-}
-
-// ---------- 方向序列字符 -> 方向键帽图（悬浮窗展示） ----------
-// seq 使用 W/A/S/D（键盘物理键）
-const DIR_CHAR_TO_ARROW = { W: 'Up', S: 'Down', A: 'Left', D: 'Right' };
-function dirCharToArrow(ch) {
-  return DIR_CHAR_TO_ARROW[ch] || null;
-}
-
-// 把按键名渲染成人类可读文本（绑定按钮显示用）
-function formatKeyName(name) {
-  const pretty = {
-    ControlLeft: 'Ctrl', ControlRight: '右 Ctrl', ShiftLeft: 'Shift', ShiftRight: '右 Shift',
-    AltLeft: 'Alt', AltRight: '右 Alt', MetaLeft: 'Win', MetaRight: '右 Win',
-    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
-    Escape: 'Esc', Space: '空格', Enter: '回车', Tab: 'Tab', CapsLock: 'CapsLock',
-    Backspace: '退格', Delete: 'Del', Insert: 'Ins', ContextMenu: '菜单键',
-    MouseMiddle: '鼠标中键', MouseSide1: '侧键1', MouseSide2: '侧键2',
-    WheelUp: '滚轮上', WheelDown: '滚轮下', PageUp: 'PgUp', PageDown: 'PgDn',
-  };
-  if (pretty[name]) return pretty[name];
-  if (/^Key[A-Z]$/.test(name)) return name.slice(3);
-  if (/^Digit\d$/.test(name)) return name.slice(5);
-  if (/^F\d+$/.test(name)) return name;
-  if (/^Numpad\d$/.test(name)) return `小键盘${name.slice(6)}`;
-  return name;
-}
+// 注：键名的人类可读格式化（formatKeyName）与方向序列字符 -> 方向键帽图（dirCharToArrow）
+// 已迁移到渲染层共享脚本 renderer/keyfmt.js（沙箱化 preload 无法 require 本地模块，
+// 而两个渲染窗口均可加载同一份 <script>，单一来源）。keymap.js 仅保留监听/发送共用的编码表。
 
 module.exports = {
   SC,
@@ -151,7 +117,4 @@ module.exports = {
   isKeyboardKey,
   isMouseKey,
   keyNameToScanCode,
-  keyNameToUiohook,
-  dirCharToArrow,
-  formatKeyName,
 };

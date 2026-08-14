@@ -30,6 +30,8 @@ const SCANCODE_TO_KEY_NAME = (() => {
 
 // 鼠标按钮位标志 -> 键名
 const MOUSE_BUTTON_TO_KEY_NAME = {
+  [keymap.UIOHOOK_MOUSE_BUTTON.Left]: 'MouseLeft',
+  [keymap.UIOHOOK_MOUSE_BUTTON.Right]: 'MouseRight',
   [keymap.UIOHOOK_MOUSE_BUTTON.Middle]: 'MouseMiddle',
   [keymap.UIOHOOK_MOUSE_BUTTON.Side1]: 'MouseSide1',
   [keymap.UIOHOOK_MOUSE_BUTTON.Side2]: 'MouseSide2',
@@ -43,7 +45,6 @@ let state = {
   onTrigger: () => {},
   onOverlayExec: () => {},
   onOverlayNavigate: () => {}, // 悬浮窗滚轮选择切换（可在设置中关闭）
-  onInput: () => {}, // 所有键按下（主界面绑定录制等通用用途）
   onKeyChange: () => {}, // 所有键按下/松开状态变化（悬浮窗接触键检测等）
 };
 
@@ -96,25 +97,17 @@ function onKeyDown(e) {
   if (!name) return;
   if (suppressInjected(name)) return;
 
-  state.onInput(name);
   pressed.add(name); // 组合键匹配/录制需要（宏注入键已被上方抑制，不会污染）
   state.onKeyChange(name, true);
 
-  // 绑定录制
-  if (captureCallback) {
+  // 绑定录制：Esc = 取消录制（不绑定 Esc 本身）
+  if (captureCallback && name === 'Escape') {
     const cb = captureCallback;
-    if (name === 'Escape') {
-      // Esc = 取消录制（不绑定 Esc 本身）
-      captureCallback = null;
-      cb(null);
-      return;
-    }
     captureCallback = null;
-    // 组合录制：当前按住的修饰键（Ctrl/Alt/Shift/Win）+ 新按键，如 'ControlLeft+KeyA'
-    const mods = [...pressed].filter((k) => k !== name && isModifierKey(k)).sort();
-    cb(mods.length ? [...mods, name].join('+') : name);
+    cb(null);
     return;
   }
+  if (handleCapture(name)) return;
 
   const slot = findBinding(name);
   if (slot >= 0) {
@@ -138,22 +131,10 @@ function onMouseDown(e) {
   if (!name) return;
   if (suppressInjected(name)) return;
 
-  state.onInput(name);
   pressed.add(name);
   state.onKeyChange(name, true);
 
-  if (captureCallback) {
-    const cb = captureCallback;
-    if (name === 'Escape') {
-      captureCallback = null;
-      cb(null);
-      return;
-    }
-    captureCallback = null;
-    const mods = [...pressed].filter((k) => k !== name && isModifierKey(k)).sort();
-    cb(mods.length ? [...mods, name].join('+') : name);
-    return;
-  }
+  if (handleCapture(name)) return;
 
   // 悬浮窗执行键
   const overlay = state.getOverlay();
@@ -168,6 +149,18 @@ function onMouseDown(e) {
     if (DEBUG) console.log(`[hooks] 触发槽位 ${slot}（${name}）`);
     state.onTrigger(slot);
   }
+}
+
+// 绑定录制（键盘/鼠标共用）：捕获当前键，
+// 组合键 = 当前按住的修饰键（Ctrl/Alt/Shift/Win）+ 新按键，如 'ControlLeft+KeyA'。
+// 返回 true 表示该键已被录制消费（不再走触发匹配）。
+function handleCapture(name) {
+  if (!captureCallback) return false;
+  const cb = captureCallback;
+  captureCallback = null;
+  const mods = [...pressed].filter((k) => k !== name && isModifierKey(k)).sort();
+  cb(mods.length ? [...mods, name].join('+') : name);
+  return true;
 }
 
 function onMouseUp(e) {
@@ -213,10 +206,6 @@ function stop() {
   started = false;
 }
 
-function isStarted() {
-  return started;
-}
-
 /**
  * 捕获下一个按键（键盘/鼠标/滚轮），返回键名。
  * 返回 true 表示已进入录制态；已处于录制态时再次调用会取消上一次。
@@ -226,16 +215,9 @@ function captureNextKey(cb) {
   return true;
 }
 
-function cancelCapture() {
-  captureCallback = null;
-}
-
 module.exports = {
   init,
   start,
   stop,
-  isStarted,
   captureNextKey,
-  cancelCapture,
-  SCANCODE_TO_KEY_NAME,
 };

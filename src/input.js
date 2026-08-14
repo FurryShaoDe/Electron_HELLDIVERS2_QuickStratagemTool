@@ -11,7 +11,7 @@
  */
 
 const koffi = require('koffi');
-const { isKeyboardKey, isMouseKey, keyNameToScanCode, EXTENDED_PREFIX } = require('./keymap');
+const { isKeyboardKey, isMouseKey, keyNameToScanCode, MOUSE_KEYS, EXTENDED_PREFIX } = require('./keymap');
 
 // ---------- Win32 常量 ----------
 const INPUT_MOUSE = 0;
@@ -21,6 +21,10 @@ const KEYEVENTF_EXTENDEDKEY = 0x0001;
 const KEYEVENTF_KEYUP = 0x0002;
 const KEYEVENTF_SCANCODE = 0x0008;
 
+const MOUSEEVENTF_LEFTDOWN = 0x0002;
+const MOUSEEVENTF_LEFTUP = 0x0004;
+const MOUSEEVENTF_RIGHTDOWN = 0x0008;
+const MOUSEEVENTF_RIGHTUP = 0x0010;
 const MOUSEEVENTF_MIDDLEDOWN = 0x0020;
 const MOUSEEVENTF_MIDDLEUP = 0x0040;
 const MOUSEEVENTF_XDOWN = 0x0080;
@@ -29,6 +33,9 @@ const MOUSEEVENTF_WHEEL = 0x0800;
 
 const MAX_MACRO_DURATION_MS = 300_000;
 const MAX_DELAY_MS = 60_000;
+// 投掷键（如鼠标左键）按下保持的最短时长：过短的点击（<100ms）游戏可能不识别为投掷，
+// 用 max(pressDelay, 该值) 保证战备球一定出手
+const THROW_MIN_HOLD_MS = 100;
 
 // ---------- koffi 绑定 ----------
 const user32 = koffi.load('user32.dll');
@@ -95,6 +102,8 @@ function keyUp(name) {
 // ---------- 鼠标 ----------
 function mouseButtonEvent(kind, up) {
   const def = {
+    left: [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0],
+    right: [MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0],
     middle: [MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0],
     side1: [MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 1],
     side2: [MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2],
@@ -114,6 +123,22 @@ function mouseWheel(delta) {
   });
 }
 
+// ---------- 可注入原语（测试用） ----------
+// 宏执行器通过 prims 间接调用发送原语；测试用 _setPrimitives 替换为记录器，
+// 即可在纯 Node 环境验证宏时序（菜单/序列/投掷/取消），无需真正注入按键。
+// 真实路径与重构前完全一致。
+let prims = {
+  keyDown,
+  keyUp,
+  mouseButtonEvent,
+  mouseWheel,
+  sleep,
+};
+
+function _setPrimitives(p) {
+  prims = p;
+}
+
 // ---------- 宏执行器 ----------
 let macroRunning = false;
 let macroCancelled = false;
@@ -129,17 +154,21 @@ function sleep(ms) {
 }
 
 async function macroWait(ms) {
-  if (ms > 0) await sleep(ms);
+  if (ms > 0) await prims.sleep(ms);
   if (macroCancelled) throw new Error('CANCELLED');
 }
 
+// 宏按键步：按下 -> 保持 pressDelay -> 松开 -> 间隔 intervalDelay。
+// 支持键盘键（scancode）与鼠标键（左/右/中/侧键；投掷键等场景用）
 function pressKey(name, pressDelayMs, intervalDelayMs) {
   if (macroCancelled) throw new Error('CANCELLED');
-  keyDown(name);
+  if (isMouseKey(name)) prims.mouseButtonEvent(MOUSE_KEYS[name], false);
+  else prims.keyDown(name);
   pressedKeys.add(name);
   return macroWait(pressDelayMs).then(() => {
     if (macroCancelled) throw new Error('CANCELLED');
-    keyUp(name);
+    if (isMouseKey(name)) prims.mouseButtonEvent(MOUSE_KEYS[name], true);
+    else prims.keyUp(name);
     pressedKeys.delete(name);
     return macroWait(intervalDelayMs);
   });
@@ -148,10 +177,8 @@ function pressKey(name, pressDelayMs, intervalDelayMs) {
 function releaseAll() {
   for (const name of [...pressedKeys]) {
     try {
-      if (isKeyboardKey(name)) keyUp(name);
-      else if (isMouseKey(name)) {
-        mouseButtonEvent({ MouseMiddle: 'middle', MouseSide1: 'side1', MouseSide2: 'side2' }[name], true);
-      }
+      if (isKeyboardKey(name)) prims.keyUp(name);
+      else if (isMouseKey(name)) prims.mouseButtonEvent(MOUSE_KEYS[name], true);
     } catch { /* 恢复阶段尽力而为 */ }
   }
   pressedKeys.clear();
@@ -163,7 +190,8 @@ function releaseAll() {
  *   menuKey, menuMode: 'hold'|'tap', directionOnly: bool,
  *   sequence: ['W','A','S','D'],            // 已按用户方向键映射换算后的键名序列
  *   menuOpenDelay, pressDelay, intervalDelay,
- *   onStep?: (index, seqChar) => void,       // 每一步进度回调
+ *   throwKey?: 'MouseLeft'|'MouseRight'|..., // 可选投掷键：序列输完后自动点击（丢出战备球）
+ *   onStep?: (index, seqChar) => void,       // 每一步进度回调（投掷步 index = sequence.length）
  * }
  * 返回 Promise<{ok:boolean, reason?:string}>
  */
@@ -174,13 +202,16 @@ async function runMacro(payload) {
   }
   if (!payload.sequence || payload.sequence.length === 0) return { ok: false, reason: 'EMPTY_SEQUENCE' };
 
-  const { menuKey, menuMode = 'hold', directionOnly = false } = payload;
+  const { menuKey, menuMode = 'hold', directionOnly = false, throwKey } = payload;
   const menuOpenDelay = Math.min(payload.menuOpenDelay ?? 100, MAX_DELAY_MS);
   const pressDelay = Math.min(payload.pressDelay ?? 10, MAX_DELAY_MS);
   const intervalDelay = Math.min(payload.intervalDelay ?? 10, MAX_DELAY_MS);
 
+  // 投掷键按下保持时长：至少 THROW_MIN_HOLD_MS（过短点击游戏可能不识别投掷）
+  const throwHold = throwKey ? Math.max(pressDelay, THROW_MIN_HOLD_MS) : 0;
   const total = (directionOnly ? 0 : 1) * (menuOpenDelay + pressDelay + intervalDelay)
-    + payload.sequence.length * (pressDelay + intervalDelay);
+    + payload.sequence.length * (pressDelay + intervalDelay)
+    + (throwKey ? menuOpenDelay + throwHold + intervalDelay : 0);
   if (total > MAX_MACRO_DURATION_MS) return { ok: false, reason: 'TOO_LONG' };
 
   macroRunning = true;
@@ -190,12 +221,12 @@ async function runMacro(payload) {
   try {
     if (!directionOnly) {
       if (menuMode === 'tap') {
-        keyDown(menuKey); pressedKeys.add(menuKey);
+        prims.keyDown(menuKey); pressedKeys.add(menuKey);
         await macroWait(pressDelay);
-        keyUp(menuKey); pressedKeys.delete(menuKey);
+        prims.keyUp(menuKey); pressedKeys.delete(menuKey);
         await macroWait(menuOpenDelay);
       } else {
-        keyDown(menuKey); pressedKeys.add(menuKey);
+        prims.keyDown(menuKey); pressedKeys.add(menuKey);
         await macroWait(menuOpenDelay);
       }
     }
@@ -208,7 +239,16 @@ async function runMacro(payload) {
     // 对齐原版 input.rs：菜单打开方式由游戏设置决定（hold 按住 / toggle 点按一次），
     // toggle 模式输入完成后游戏会自动关闭战备菜单，结尾不再按 menuKey（原版无此步骤）
     if (!directionOnly && menuMode === 'hold' && pressedKeys.has(menuKey)) {
-      keyUp(menuKey); pressedKeys.delete(menuKey);
+      prims.keyUp(menuKey); pressedKeys.delete(menuKey);
+    }
+
+    // 投掷键：方向序列输完后自动点击（如鼠标左键），无需手动在游戏中丢出战备球。
+    // 时序：松开呼出键（hold 模式）-> 等待 menuOpenDelay（战备球出现）-> 点击投掷键。
+    // 投掷键按下保持至少 THROW_MIN_HOLD_MS，避免过短点击游戏不识别投掷。
+    if (throwKey) {
+      await macroWait(menuOpenDelay);
+      onStep(payload.sequence.length, throwKey);
+      await pressKey(throwKey, throwHold, intervalDelay);
     }
 
     return { ok: true };
@@ -242,4 +282,5 @@ module.exports = {
   cancelMacro,
   isRunning,
   pressedKeys,
+  _setPrimitives, // 测试专用：替换发送原语（真实路径不受影响）
 };

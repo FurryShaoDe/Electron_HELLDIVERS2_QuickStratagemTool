@@ -176,6 +176,17 @@ body.no-select .stratagem-item.selected {
   filter: none;
   transform: scale(1.2);
 }
+/* 投掷键标记：方向序列后自动点击的徽标（投掷步点亮） */
+#seq-arrows .seq-throw {
+  font-size: 11px;
+  color: var(--yellow);
+  border: 1px solid var(--yellow-dim);
+  border-radius: 4px;
+  padding: 1px 6px;
+  align-self: center;
+  opacity: 0.35;
+}
+#seq-arrows .seq-throw.on { opacity: 1; }
 #seq-name {
   font-size: 11px;
   color: var(--yellow);

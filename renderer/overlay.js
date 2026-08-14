@@ -16,6 +16,7 @@ let runningSeq = [];
 let runningStep = -1;
 let collapsed = false; // 折叠为仅标题条
 let locked = false;   // 锁定：完全穿透鼠标（主进程 setIgnoreMouseEvents）
+let throwKey = '';    // 投掷键（config.game.throwKey 缓存，执行动画尾部显示）
 
 // 窗口高度跟随内容自适应（避免透明窗口留白区拦截鼠标）
 function syncWindowSize() {
@@ -32,19 +33,14 @@ function syncWindowSize() {
   }
 }
 
+// escapeHtml / formatKeyName 由共享脚本 renderer/keyfmt.js 提供（主界面与悬浮窗共用）
+
+// 触发键显示：组合键递归展开；单个键名由共享脚本 renderer/keyfmt.js 的 formatKeyName 统一格式化
+// （与主界面共用同一份表，单一来源）
 function fmtKey(name) {
   if (!name) return '';
   if (name.includes('+')) return name.split('+').map(fmtKey).join('+'); // 组合键 Ctrl+1
-  const pretty = {
-    ControlLeft: 'Ctrl', ShiftLeft: 'Shift', AltLeft: 'Alt', MetaLeft: 'Win',
-    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
-    MouseMiddle: '中键', MouseSide1: '侧键1', MouseSide2: '侧键2',
-    WheelUp: '滚轮上', WheelDown: '滚轮下', Space: '空格', Enter: '回车',
-  };
-  if (pretty[name]) return pretty[name];
-  if (/^Key[A-Z]$/.test(name)) return name.slice(3);
-  if (/^F\d+$/.test(name)) return name;
-  return name || '';
+  return formatKeyName(name) || '';
 }
 
 // 锁定透明度（主界面设置，锁定穿透时生效）
@@ -70,8 +66,8 @@ function render() {
     item.innerHTML = `
       <img class="icon" src="${icons[entry.icon] || ''}" alt="">
       <div class="info">
-        <div class="name">${entry.name.zh}</div>
-        <div class="hotkey">${fmtKey(hotkeys[i])}</div>
+        <div class="name">${escapeHtml(entry.name.zh)}</div>
+        <div class="hotkey">${escapeHtml(fmtKey(hotkeys[i]))}</div>
       </div>
       <div class="seq-mini">${entry.seq
         .map((ch, k) => `<img src="${icons[`${SEQ_CHAR_TO_ARROW[ch]}.svg`] || ''}" class="${isRunning && k <= runningStep ? 'on' : ''}">`)
@@ -86,9 +82,11 @@ function showSeq(entry, index) {
   if (!entry) return;
   $('seq-view').hidden = false;
   $('seq-name').textContent = entry.name.zh;
+  // 方向序列图标 + 投掷键标记（投掷步 index = seq.length 时点亮）
   $('seq-arrows').innerHTML = entry.seq
     .map((ch, k) => `<img src="${icons[`${SEQ_CHAR_TO_ARROW[ch]}.svg`] || ''}" class="${k <= index ? 'on' : ''}">`)
-    .join('');
+    .join('')
+    + (throwKey ? `<span class="seq-throw${index >= entry.seq.length ? ' on' : ''}">${escapeHtml(fmtKey(throwKey))}</span>` : '');
   syncWindowSize();
 }
 
@@ -147,6 +145,7 @@ function bindEvents() {
       // 滚轮选择开关：关闭时不显示白色高亮选择框（只显示战备）
       document.body.classList.toggle('no-select', !(p.config.overlay && p.config.overlay.wheelSelect));
       applyLockedOpacity(p.config);
+      throwKey = (p.config.game && p.config.game.throwKey) || '';
       render();
     }
   });
@@ -157,9 +156,10 @@ async function init() {
   db = st.db;
   icons = ic;
   bindings = st.config.bindings || [];
+  throwKey = (st.config.game && st.config.game.throwKey) || '';
   document.body.classList.toggle('no-select', !(st.config.overlay && st.config.overlay.wheelSelect));
   applyLockedOpacity(st.config);
-  selected = st.overlayVisible ? 0 : 0;
+  selected = 0;
   bindEvents();
   render();
   syncWindowSize();

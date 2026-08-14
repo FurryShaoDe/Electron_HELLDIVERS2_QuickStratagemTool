@@ -14,6 +14,7 @@
 - **Ctrl+Z 全局撤销**：LOADOUT 与绑定操作可一键回退（输入框内不拦截）
 - 按键模拟使用 **Windows scancode**（对齐原版 input.rs 验证结论，游戏内可直接识别），支持扩展键（方向键 / 右 Ctrl 等）
 - 输入模式：按住呼出键输入（hold）/ 点按输入（tap）/ 仅方向键（directionOnly），三个延迟参数可调；方向键映射支持**键盘录入**绑定
+- **投掷键**：方向序列输入完成后自动点击自定义按键（默认鼠标左键，可设右键/中键/侧键或关闭），如 ↑→↓↓（左键）——无需手动在游戏中丢出战备球；执行动画尾部显示投掷键徽标
 - 透明悬浮窗：点击选择、中键执行、执行时方向键帽序列动画，高度自适应内容；**锁定穿透**（鼠标完全穿透到游戏，锁定后主题变红、透明度可调）、**接触键**（锁定后按住临时操作悬浮窗）、**折叠/展开**、滚轮选择（可开关）
 - 系统托盘常驻，单实例运行
 - 绑定键可录制（Esc 取消录制）
@@ -31,7 +32,7 @@
 
 1. 在主界面左侧"战备库"点击条目，加入 LOADOUT 槽位
 2. 点击槽位选中，右侧点"绑定触发键"，按下要绑定的按键（Esc 取消）
-3. 在"游戏设置"中确认呼出战备栏键（默认 Ctrl）、输入模式（按住/点按）与方向键映射（W/A/S/D）和游戏内一致
+3. 在"游戏设置"中确认呼出战备栏键（默认 Ctrl）、输入模式（按住/点按）、方向键映射（W/A/S/D）与**投掷键**（默认鼠标左键，输完序列自动丢球；如不需要可设为"无"）和游戏内一致
 4. 进入游戏，展开战备栏后按下绑定键，工具自动输入对应方向序列
 5. 点击标题栏"悬浮窗"可显示/隐藏透明悬浮窗（点击选择、中键执行；锁定穿透后可滚轮切换 + 中键执行，按住接触键临时操作悬浮窗）
 
@@ -44,11 +45,15 @@
 ```bash
 npm install        # 安装依赖（含 koffi、uiohook-napi 原生模块，均带预编译二进制）
 npm start          # 开发模式启动（日常验证用，改代码即生效）
+npm test           # 单元测试（node --test test/：宏时序/键表/解析器/配置等 36 用例）
+npm run check      # 全量语法检查（src/renderer/scripts/test 下所有 JS 文件）
 npm run sync-data  # 联网同步原版仓库数据快照（data/stratagems.json、defaults.json、icons/）
 npm run test-hooks # 全局钩子自测（注入按键验证事件链路）
 npm run dist       # 打包完整 NSIS 安装包（dist/）
 npm run dist:dir   # 仅生成免安装版 win-unpacked（更快）
 ```
+
+> CI：仓库已配置 GitHub Actions（`.github/workflows/ci.yml`），push/PR 自动跑 `npm test` + `npm run check` + 内置数据校验。
 
 > `sync-data` 说明：联网从原版仓库 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool)（raw.githubusercontent.com，与运行时数据同步同一来源）获取数据并重建内置快照，**无需本地 clone 原版仓库**；图标仅下载本地缺失的（增量）；**自动使用系统代理或 `HTTPS_PROXY` 环境变量**。发布新版前建议执行一次刷新内置快照，让新用户首启即为最新数据；日常开发自测无需执行（本机数据由运行时自动同步维护）。
 

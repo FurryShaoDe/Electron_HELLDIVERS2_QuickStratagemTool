@@ -118,6 +118,11 @@
           <input type="number" id="set-slotCount" min="1" max="14">
         </div>
 
+        <div class="set-row">
+          <label>投掷键 <span class="hint">（方向序列输完后自动点击，如 ↑→↓↓（左键）——无需手动丢球）</span></label>
+          <select id="set-throwKey"></select>
+        </div>
+
         <div class="panel-title sub-title">悬浮窗</div>
         <div class="set-row">
           <label>透明度</label>
@@ -171,6 +176,8 @@
       </div>
     </div>
   </div>
+  <!-- 共享脚本：键名格式化（主界面与悬浮窗共用单一来源） -->
+  <script src="keyfmt.js"></script>
   <script src="index.js"></script>
 </body>
 </html>
