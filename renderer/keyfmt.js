@@ -10,9 +10,6 @@
  * 内容：
  *  - formatKeyName：键名 -> 人类可读文本（绑定按钮/悬浮窗显示）
  *  - escapeHtml：HTML 转义（远程同步数据拼 innerHTML 前的纵深防御）
- *  - KEY_NAMES：完整键名清单（设置下拉等 UI 选项用）。
- *    与 src/keymap.js 的编码键表（KEY_NAME_TO_SCANCODE + MOUSE_KEYS）保持一致；
- *    test/keyfmt.test.js 断言 KEY_NAMES ⊆ keymap 键集合，新增键时忘改此处会测试失败。
  */
 (function (global) {
   function escapeHtml(s) {
@@ -37,24 +34,10 @@
     return name;
   }
 
-  // 完整键名清单（与 keymap.js 键表一致；顺序按 UI 分组：字母/数字/功能/修饰/方向/符号/鼠标）
-  const KEY_NAMES = [
-    'KeyA','KeyB','KeyC','KeyD','KeyE','KeyF','KeyG','KeyH','KeyI','KeyJ','KeyK','KeyL','KeyM',
-    'KeyN','KeyO','KeyP','KeyQ','KeyR','KeyS','KeyT','KeyU','KeyV','KeyW','KeyX','KeyY','KeyZ',
-    'Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9','Digit0',
-    'F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12',
-    'ControlLeft','ControlRight','ShiftLeft','ShiftRight','AltLeft','AltRight','MetaLeft','MetaRight',
-    'ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Enter','Tab','CapsLock','Escape',
-    'Backquote','Minus','Equal','BracketLeft','BracketRight','Backslash','Semicolon','Quote',
-    'Comma','Period','Slash','PageUp','PageDown','Home','End','Insert','Delete',
-    'MouseLeft','MouseRight','MouseMiddle','MouseSide1','MouseSide2',
-  ];
-
   if (typeof module === 'object' && module.exports) {
-    module.exports = { formatKeyName, escapeHtml, KEY_NAMES };
+    module.exports = { formatKeyName, escapeHtml };
   } else {
     global.formatKeyName = formatKeyName;
     global.escapeHtml = escapeHtml;
-    global.KEY_NAMES = KEY_NAMES;
   }
 })(typeof window !== 'undefined' ? window : globalThis);

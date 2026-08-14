@@ -14,6 +14,7 @@ const fs = require('fs');
 const { ConfigStore } = require('./config');
 const input = require('./input');
 const hooks = require('./hooks');
+const keymap = require('./keymap');
 const { syncData } = require('./data-sync');
 const { EXTRA_ICONS } = require('./constants');
 
@@ -531,6 +532,40 @@ function registerIpc() {
       config.save();
       broadcastConfig();
       sendToMain('contact-captured', { name });
+    });
+    return true;
+  });
+
+  // 悬浮窗执行键录制（任意键/组合键，Esc 取消）
+  ipcMain.handle('overlay:capture-exec', () => {
+    hooks.captureNextKey((name) => {
+      if (name === null) {
+        sendToMain('exec-captured', { name: null, cancelled: true });
+        return;
+      }
+      config.data.overlay.execKey = name;
+      config.save();
+      broadcastConfig();
+      sendToMain('exec-captured', { name });
+    });
+    return true;
+  });
+
+  // 呼出战备栏键录制：仅接受单个键盘键（宏按 scancode 发送，鼠标键/组合键无法发送）
+  ipcMain.handle('game:capture-menu', () => {
+    hooks.captureNextKey((name) => {
+      if (name === null) {
+        sendToMain('menu-captured', { name: null, cancelled: true });
+        return;
+      }
+      if (name.includes('+') || !keymap.isKeyboardKey(name)) {
+        sendToMain('menu-captured', { name: null, rejected: true });
+        return;
+      }
+      config.data.game.menuKey = name;
+      config.save();
+      broadcastConfig();
+      sendToMain('menu-captured', { name });
     });
     return true;
   });

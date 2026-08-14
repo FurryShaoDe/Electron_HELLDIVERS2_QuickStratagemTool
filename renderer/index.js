@@ -294,19 +294,12 @@ function renderDetail() {
 }
 
 // ---------- 设置面板 ----------
-// 呼出战备栏键选项 = 共享脚本 KEY_NAMES（与 keymap 键表一致，见 renderer/keyfmt.js）
-// 去掉鼠标左右键：作为"按住呼出"的菜单键易误触（左/右键仅用于投掷键等场景）
-const KEY_OPTIONS = KEY_NAMES.filter((k) => k !== 'MouseLeft' && k !== 'MouseRight');
-const EXEC_OPTIONS = ['MouseMiddle', 'MouseSide1', 'MouseSide2', 'Space', 'Enter', 'KeyF', 'KeyG'];
 const DIR_KEY_NAMES = ['upKey', 'downKey', 'leftKey', 'rightKey'];
 const DIR_KEY_LABELS = { upKey: '上', downKey: '下', leftKey: '左', rightKey: '右' };
 let dirRecordingKey = null; // 方向键录制中：'upKey' | 'downKey' | ... | null
+let menuKeyRecording = false; // 呼出战备栏键录制中
+let execRecording = false; // 悬浮窗执行键录制中
 let contactRecording = false; // 接触键录制中
-
-function fillSelect(el, options, value) {
-  el.innerHTML = options.map((k) => `<option value="${k}">${fmtKey(k)}</option>`).join('');
-  el.value = value;
-}
 
 // 投掷键选项（{value,label} 对）：空值 = 不自动投掷
 const THROW_OPTIONS = [
@@ -321,7 +314,10 @@ const THROW_OPTIONS = [
 function renderSettings() {
   const g = state.config.game;
   const ov = state.config.overlay;
-  fillSelect($('set-menuKey'), KEY_OPTIONS, g.menuKey);
+  // 呼出战备栏键：录制按钮（仅键盘键）
+  const menuBtn = $('btn-record-menuKey');
+  menuBtn.textContent = menuKeyRecording ? '按下按键…（Esc 取消）' : fmtKey(g.menuKey);
+  menuBtn.classList.toggle('binding', menuKeyRecording);
   $('set-menuMode').value = g.menuMode;
   // 方向键映射：按钮显示当前绑定（点击进入录制）
   for (const key of DIR_KEY_NAMES) {
@@ -344,7 +340,10 @@ function renderSettings() {
   $('ov-locked-opacity-val').textContent = `${ov.lockedOpacity ?? 50}%`;
   $('set-ovWidth').value = ov.width;
   $('set-ovHeight').value = ov.height;
-  fillSelect($('set-ovExec'), EXEC_OPTIONS, ov.execKey);
+  // 悬浮窗执行键：录制按钮（支持组合键）
+  const execBtn = $('btn-record-execKey');
+  execBtn.textContent = execRecording ? '按下按键…（Esc 取消）' : (ov.execKey ? `已设 ${fmtKey(ov.execKey)}` : '未设置');
+  execBtn.classList.toggle('binding', execRecording);
   $('set-ovWheelSelect').checked = !!ov.wheelSelect;
   // 接触键（锁定穿透时按住可操作悬浮窗）
   const contactBtn = $('btn-record-contactKey');
@@ -612,6 +611,22 @@ function bindEvents() {
     api.captureContact();
   });
 
+  // 呼出战备栏键录制（仅键盘键；Esc 取消）
+  $('btn-record-menuKey').addEventListener('click', () => {
+    if (menuKeyRecording) { menuKeyRecording = false; renderSettings(); return; }
+    menuKeyRecording = true;
+    renderSettings();
+    api.captureMenuKey();
+  });
+
+  // 悬浮窗执行键录制（支持组合键；Esc 取消）
+  $('btn-record-execKey').addEventListener('click', () => {
+    if (execRecording) { execRecording = false; renderSettings(); return; }
+    execRecording = true;
+    renderSettings();
+    api.captureExec();
+  });
+
   // 设置项变更
   const onSet = (sel, path) => {
     const [root, key] = path.split('.');
@@ -619,7 +634,6 @@ function bindEvents() {
     const value = sel.type === 'checkbox' ? sel.checked : NUM_KEYS.has(key) ? Number(sel.value) : sel.value;
     api.setConfig({ [root]: { [key]: value } }).then(renderAll);
   };
-  $('set-menuKey').addEventListener('change', (e) => onSet(e.target, 'game.menuKey'));
   $('set-menuMode').addEventListener('change', (e) => onSet(e.target, 'game.menuMode'));
   $('set-directionOnly').addEventListener('change', (e) => onSet(e.target, 'game.directionOnly'));
   $('set-menuOpenDelay').addEventListener('change', (e) => onSet(e.target, 'game.menuOpenDelay'));
@@ -637,7 +651,6 @@ function bindEvents() {
   });
   $('set-ovWidth').addEventListener('change', (e) => api.setConfig({ overlay: { width: Number(e.target.value) } }));
   $('set-ovHeight').addEventListener('change', (e) => api.setConfig({ overlay: { height: Number(e.target.value) } }));
-  $('set-ovExec').addEventListener('change', (e) => onSet(e.target, 'overlay.execKey'));
   $('set-ovWheelSelect').addEventListener('change', (e) => onSet(e.target, 'overlay.wheelSelect'));
 
   // 绑定录制期间按 Esc 取消（窗口焦点时立即反馈；焦点不在窗口时由主进程钩子处理）
@@ -733,6 +746,31 @@ function bindEvents() {
     }
     renderAll();
     toast(`接触键已设为 ${fmtKey(p.name)}（锁定穿透时按住可操作悬浮窗）`);
+  });
+  api.on('exec-captured', (p) => {
+    execRecording = false;
+    if (p.cancelled || !p.name) {
+      renderSettings();
+      toast('已取消执行键设置');
+      return;
+    }
+    renderAll();
+    toast(`执行键已设为 ${fmtKey(p.name)}（悬浮窗可见时按下执行选中项）`);
+  });
+  api.on('menu-captured', (p) => {
+    menuKeyRecording = false;
+    if (p.rejected) {
+      renderSettings();
+      toast('呼出战备栏键仅支持单个键盘键');
+      return;
+    }
+    if (p.cancelled || !p.name) {
+      renderSettings();
+      toast('已取消呼出键设置');
+      return;
+    }
+    renderAll();
+    toast(`呼出战备栏键已设为 ${fmtKey(p.name)}`);
   });
   api.on('macro-step', (p) => {
     runningSlot = p.slotIndex;

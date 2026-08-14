@@ -15,6 +15,8 @@ const EVENTS = [
   'hotkey-captured',
   'hotkey-conflict',
   'contact-captured',
+  'exec-captured',
+  'menu-captured',
   'direction-captured',
   'overlay-updated',
 ];
@@ -42,11 +44,13 @@ contextBridge.exposeInMainWorld('nativeApi', {
   overlayResize: (height) => ipcRenderer.invoke('overlay:resize', height),
   overlaySetLocked: (locked) => ipcRenderer.invoke('overlay:set-locked', locked),
   captureContact: () => ipcRenderer.invoke('overlay:capture-contact'),
+  captureExec: () => ipcRenderer.invoke('overlay:capture-exec'),
 
   // 绑定录制
   captureHotkey: (slotIndex) => ipcRenderer.invoke('hotkey:capture', slotIndex),
   forceHotkey: (slotIndex, name) => ipcRenderer.invoke('hotkey:force', slotIndex, name),
   captureDirection: (keyName) => ipcRenderer.invoke('direction:capture', keyName),
+  captureMenuKey: () => ipcRenderer.invoke('game:capture-menu'),
 
   // 应用
   hideMain: () => ipcRenderer.invoke('app:hide'),

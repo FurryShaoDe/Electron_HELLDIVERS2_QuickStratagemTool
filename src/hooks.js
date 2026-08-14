@@ -109,6 +109,9 @@ function onKeyDown(e) {
   }
   if (handleCapture(name)) return;
 
+  // 悬浮窗执行键（键盘键/组合键，matchBinding 支持）
+  if (overlayExecMatch(name)) return;
+
   const slot = findBinding(name);
   if (slot >= 0) {
     if (DEBUG) console.log(`[hooks] 触发槽位 ${slot}（${name}）`);
@@ -125,6 +128,18 @@ function onKeyUp(e) {
   }
 }
 
+// 悬浮窗执行键匹配：可见时按下执行键触发执行选中战备（支持组合键如 'ControlLeft+KeyH'）
+function overlayExecMatch(name) {
+  const overlay = state.getOverlay();
+  const execKey = state.getGameSettings().execKey;
+  if (!overlay.visible || !execKey) return false;
+  if (matchBinding(execKey, name)) {
+    state.onOverlayExec();
+    return true;
+  }
+  return false;
+}
+
 // ---------- 鼠标 ----------
 function onMouseDown(e) {
   const name = MOUSE_BUTTON_TO_KEY_NAME[e.button];
@@ -136,13 +151,8 @@ function onMouseDown(e) {
 
   if (handleCapture(name)) return;
 
-  // 悬浮窗执行键
-  const overlay = state.getOverlay();
-  const execKey = state.getGameSettings().execKey;
-  if (overlay.visible && name === execKey) {
-    state.onOverlayExec();
-    return;
-  }
+  // 悬浮窗执行键（鼠标键/组合键）
+  if (overlayExecMatch(name)) return;
 
   const slot = findBinding(name);
   if (slot >= 0) {
