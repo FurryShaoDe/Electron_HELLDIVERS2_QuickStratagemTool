@@ -117,8 +117,9 @@ async function main() {
       pressDelay: settings.pressDelay ?? 10,
       intervalDelay: settings.intervalDelay ?? 10,
       slotCount: settings.slotCount ?? 10,
-      // 投掷键为本工具扩展功能，上游无此配置，固定默认鼠标左键
+      // 投掷键/游戏门控为本工具扩展功能，上游无此配置，固定默认值
       throwKey: 'MouseLeft',
+      onlyWhenGameRunning: false,
     },
     overlay: {
       opacity: settings.ovOpacity ?? 100,

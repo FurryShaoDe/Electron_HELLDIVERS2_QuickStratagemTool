@@ -11,12 +11,13 @@ const GROUP_LABELS = {
 };
 const SEQ_CHAR_TO_ARROW = { W: 'Up', S: 'Down', A: 'Left', D: 'Right' };
 
-let state = null;   // { config, db, syncInfo, version, overlayVisible }
+let state = null;   // { config, db, syncInfo, version, overlayVisible, gameRunning }
 let icons = {};     // name -> data URL
 let selectedSlot = -1;
 let runningSlot = -1;
 let runningSeq = [];
 let runningStep = -1;
+let gameRunning = false; // 游戏进程是否运行（主进程轮询，game-state 事件更新）
 
 // 同步进行中状态（阶段文字 + 图标进度，由主进程 sync-progress 事件驱动）
 let syncWorking = false;
@@ -326,6 +327,7 @@ function renderSettings() {
     btn.classList.toggle('binding', dirRecordingKey === key);
   }
   $('set-directionOnly').checked = !!g.directionOnly;
+  $('set-onlyWhenGameRunning').checked = !!g.onlyWhenGameRunning;
   $('set-menuOpenDelay').value = g.menuOpenDelay;
   $('set-pressDelay').value = g.pressDelay;
   $('set-intervalDelay').value = g.intervalDelay;
@@ -542,12 +544,97 @@ function applyConfig(patch) {
   return api.setConfig(patch).then((cfg) => { state.config = cfg; });
 }
 
+// ---------- 键位总览与冲突检测 ----------
+
+// 全局键冲突检测（只读提示，不阻止使用）：
+// 触发键两两重复、触发键与呼出键/方向键/执行键/接触键互相抢占
+function findKeyConflicts() {
+  const g = state.config.game;
+  const ov = state.config.overlay;
+  const hk = state.config.hotkeys || [];
+  const out = [];
+  const trigger = (k) => (k || '').split('+').pop();
+  const slotLabel = (i) => `槽位 ${i + 1}`;
+  const nameOf = (k) => fmtKey(k);
+  const push = (msg) => out.push(msg);
+
+  // 1. 触发键重复绑定
+  const seen = new Map();
+  hk.forEach((k, i) => {
+    if (!k) return;
+    if (seen.has(k)) push(`触发键 ${nameOf(k)} 被 ${slotLabel(seen.get(k))} 与 ${slotLabel(i)} 重复绑定（只触发先匹配的槽位）`);
+    else seen.set(k, i);
+  });
+  // 2. 触发键 == 呼出战备栏键（按住呼出键会反复触发宏）
+  hk.forEach((k, i) => {
+    if (k && k === g.menuKey) push(`${slotLabel(i)} 的触发键 ${nameOf(k)} 与呼出战备栏键相同（按住呼出键会触发宏）`);
+  });
+  // 3. 触发键（触发段）== 方向键映射（游戏中移动会触发宏）
+  const dirs = { 上: g.upKey, 下: g.downKey, 左: g.leftKey, 右: g.rightKey };
+  hk.forEach((k, i) => {
+    if (!k) return;
+    const t = trigger(k);
+    for (const [label, dk] of Object.entries(dirs)) {
+      if (dk && t === trigger(dk)) push(`${slotLabel(i)} 的触发键 ${nameOf(k)} 与方向键「${label}」（${nameOf(dk)}）相同（游戏中移动会触发宏）`);
+    }
+  });
+  // 4. 触发键 == 悬浮窗执行键（悬浮窗可见时执行键优先）
+  hk.forEach((k, i) => {
+    if (k && ov.execKey && trigger(k) === trigger(ov.execKey)) push(`${slotLabel(i)} 的触发键 ${nameOf(k)} 与悬浮窗执行键 ${nameOf(ov.execKey)} 相同（悬浮窗可见时执行键优先）`);
+  });
+  // 5. 触发键 == 接触键（按住接触键操作悬浮窗时可能误触发宏）
+  hk.forEach((k, i) => {
+    if (k && ov.contactKey && trigger(k) === trigger(ov.contactKey)) push(`${slotLabel(i)} 的触发键 ${nameOf(k)} 与接触键 ${nameOf(ov.contactKey)} 相同`);
+  });
+  // 6. 呼出战备栏键 == 执行键
+  if (g.menuKey && ov.execKey && trigger(g.menuKey) === trigger(ov.execKey)) {
+    push(`呼出战备栏键 ${nameOf(g.menuKey)} 与悬浮窗执行键 ${nameOf(ov.execKey)} 相同`);
+  }
+  return out;
+}
+
+function renderOverview() {
+  // 槽位键位一览
+  $('ov-slots').innerHTML = state.config.bindings.map((b, i) => {
+    const entry = b && b.stratagemId ? entryById(b.stratagemId) : null;
+    const hk = state.config.hotkeys?.[i] || null;
+    const cls = `ov-row${entry ? '' : ' empty'}${hk ? '' : ' nobind'}`;
+    const name = entry ? escapeHtml(entry.name.zh) : '（空）';
+    return `<div class="${cls}"><span class="ov-idx">${i + 1}</span><span class="ov-name">${name}</span><span class="ov-key">${hk ? escapeHtml(fmtKey(hk)) : '未绑定'}</span></div>`;
+  }).join('');
+  // 系统键一览
+  const g = state.config.game;
+  const ov = state.config.overlay;
+  const sys = (label, value, warn) => `<div class="ov-row sys${warn ? ' warn' : ''}"><span class="ov-name">${label}</span><span class="ov-key">${escapeHtml(value)}</span></div>`;
+  $('ov-system').innerHTML =
+    sys('呼出键', `${fmtKey(g.menuKey)}（${g.menuMode === 'hold' ? '按住' : '点按'}）`, !g.menuKey)
+    + sys('执行键', ov.execKey ? fmtKey(ov.execKey) : '未设置', !ov.execKey)
+    + sys('接触键', ov.contactKey ? fmtKey(ov.contactKey) : '未设置', !ov.contactKey)
+    + sys('投掷键', g.throwKey ? fmtKey(g.throwKey) : '无', !g.throwKey)
+    + sys('方向键', `${fmtKey(g.upKey)} ${fmtKey(g.downKey)} ${fmtKey(g.leftKey)} ${fmtKey(g.rightKey)}`, false);
+  // 冲突列表
+  const conflicts = findKeyConflicts();
+  const countEl = $('ov-conflict-count');
+  countEl.textContent = conflicts.length ? `⚠ ${conflicts.length} 处冲突` : '';
+  countEl.className = 'ov-conflict-count' + (conflicts.length ? ' warn' : '');
+  $('ov-conflicts').hidden = conflicts.length === 0;
+  $('ov-conflicts').innerHTML = conflicts.map((c) => `<div class="ov-conflict">⚠ ${c}</div>`).join('');
+}
+
+function renderGameState() {
+  const el = $('game-state');
+  el.className = 'game-state' + (gameRunning ? ' running' : '');
+  el.textContent = gameRunning ? '● 游戏运行中' : '○ 游戏未运行';
+}
+
 function renderAll() {
   renderSlots();
   renderDetail();
   renderSettings();
   renderSync();
   renderPresets();
+  renderOverview();
+  renderGameState();
 }
 
 // ---------- 事件订阅 ----------
@@ -627,6 +714,25 @@ function bindEvents() {
     api.captureExec();
   });
 
+  // 配置导入/导出
+  $('btn-export-config').addEventListener('click', () => {
+    api.exportConfig().then((r) => {
+      if (r.cancelled) return;
+      toast(r.ok ? `配置已导出：${r.filePath}` : `导出失败：${r.error || '未知错误'}`);
+    });
+  });
+  $('btn-import-config').addEventListener('click', () => {
+    api.importConfig().then((r) => {
+      if (r.cancelled) return;
+      if (r.ok) {
+        undoStack = []; // 配置整体替换，旧撤销快照失效
+        toast('配置已导入');
+      } else {
+        toast(`导入失败：${r.error || '未知错误'}`);
+      }
+    });
+  });
+
   // 设置项变更
   const onSet = (sel, path) => {
     const [root, key] = path.split('.');
@@ -636,6 +742,7 @@ function bindEvents() {
   };
   $('set-menuMode').addEventListener('change', (e) => onSet(e.target, 'game.menuMode'));
   $('set-directionOnly').addEventListener('change', (e) => onSet(e.target, 'game.directionOnly'));
+  $('set-onlyWhenGameRunning').addEventListener('change', (e) => onSet(e.target, 'game.onlyWhenGameRunning'));
   $('set-menuOpenDelay').addEventListener('change', (e) => onSet(e.target, 'game.menuOpenDelay'));
   $('set-pressDelay').addEventListener('change', (e) => onSet(e.target, 'game.pressDelay'));
   $('set-intervalDelay').addEventListener('change', (e) => onSet(e.target, 'game.intervalDelay'));
@@ -684,6 +791,10 @@ function bindEvents() {
   api.on('config-changed', (p) => {
     state.config = p.config;
     renderAll();
+  });
+  api.on('game-state', (p) => {
+    gameRunning = !!p.running;
+    renderGameState();
   });
   api.on('sync-done', (info) => {
     state.syncInfo = info;
@@ -822,6 +933,7 @@ async function init() {
   const [st, ic] = await Promise.all([api.getState(), api.getIcons()]);
   state = st;
   icons = ic;
+  gameRunning = !!st.gameRunning;
   $('titlebar-icon').src = ic['icon.png'] || '';
   $('app-version').textContent = state.version;
   bindEvents();

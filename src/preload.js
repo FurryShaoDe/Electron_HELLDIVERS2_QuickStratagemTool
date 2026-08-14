@@ -18,6 +18,7 @@ const EVENTS = [
   'exec-captured',
   'menu-captured',
   'direction-captured',
+  'game-state',
   'overlay-updated',
 ];
 
@@ -32,6 +33,8 @@ contextBridge.exposeInMainWorld('nativeApi', {
   // 配置
   setConfig: (patch) => ipcRenderer.invoke('config:set', patch),
   resetConfig: () => ipcRenderer.invoke('config:reset'),
+  exportConfig: () => ipcRenderer.invoke('config:export'),
+  importConfig: () => ipcRenderer.invoke('config:import'),
 
   // 战备执行
   runStratagem: (payload) => ipcRenderer.invoke('macro:run', payload),

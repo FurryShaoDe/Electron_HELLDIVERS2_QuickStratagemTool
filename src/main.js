@@ -7,9 +7,10 @@
  *  - 可写同步产物：userData/data/（优先读取）
  */
 
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { execFile } = require('child_process');
 
 const { ConfigStore } = require('./config');
 const input = require('./input');
@@ -415,6 +416,8 @@ function refreshTrayMenu() {
     { label: '显示主界面', click: showMainWindow },
     { label: overlayVisible ? '隐藏悬浮窗' : '显示悬浮窗', click: toggleOverlay },
     { type: 'separator' },
+    { label: gameRunning ? '游戏：运行中' : '游戏：未运行', enabled: false },
+    { type: 'separator' },
     { label: syncLabel, enabled: !syncRunning, click: () => runDataSync() },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; hooks.stop(); app.quit(); } },
@@ -470,6 +473,7 @@ function registerIpc() {
     syncInfo,
     version: VERSION,
     overlayVisible,
+    gameRunning,
   }));
 
   ipcMain.handle('db:get', () => db);
@@ -508,6 +512,50 @@ function registerIpc() {
     broadcastConfig();
     pushOverlayState();
     return config.data;
+  });
+
+  // 配置导出：完整 config.data（LOADOUT/键位/预设/设置）保存为 JSON 文件
+  ipcMain.handle('config:export', async () => {
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: '导出配置',
+      defaultPath: `hd2-stratagem-config-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) return { ok: false, cancelled: true };
+    try {
+      fs.writeFileSync(res.filePath, JSON.stringify(config.data, null, 2), 'utf8');
+      return { ok: true, filePath: res.filePath };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  // 配置导入：读取 JSON 并整体替换当前配置（含 LOADOUT/键位/预设/设置）
+  ipcMain.handle('config:import', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '导入配置',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    if (res.canceled || !res.filePaths[0]) return { ok: false, cancelled: true };
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
+    } catch {
+      return { ok: false, error: '文件不是有效的 JSON' };
+    }
+    // 基本结构校验（防导入任意文件破坏配置）
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.bindings) || !parsed.game || typeof parsed.game !== 'object') {
+      return { ok: false, error: '不是有效的配置文件（缺少 bindings/game 结构）' };
+    }
+    config.set(parsed);
+    ensureBindingsLength();
+    migrateHotkeys(); // 兼容旧格式：bindings[i].hotkey -> hotkeys[i]
+    config.save();
+    applyOverlaySettings(config.data.overlay);
+    broadcastConfig();
+    pushOverlayState();
+    return { ok: true };
   });
 
   ipcMain.handle('macro:run', (_e, slotIndex) => runStratagem(slotIndex));
@@ -668,6 +716,37 @@ function applyOverlaySettings(ov) {
   if (overlayVisible) showOverlay();
 }
 
+// ============ 游戏进程检测 ============
+// 检测《绝地潜兵2》进程是否运行，供"仅游戏运行时触发"防误触门控使用。
+// 用 tasklist 查询（无第三方依赖，5 秒轮询一次；状态变化时广播并刷新托盘）
+const GAME_PROCESS = 'helldivers2.exe';
+const GAME_CHECK_INTERVAL_MS = 5000;
+let gameRunning = false;
+let gameCheckTimer = null;
+
+function checkGameRunning() {
+  return new Promise((resolve) => {
+    execFile('tasklist', ['/FI', `IMAGENAME eq ${GAME_PROCESS}`, '/NH'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
+      resolve(!err && new RegExp(GAME_PROCESS, 'i').test(stdout));
+    });
+  });
+}
+
+async function pollGameState() {
+  const running = await checkGameRunning();
+  if (running !== gameRunning) {
+    gameRunning = running;
+    sendToMain('game-state', { running: gameRunning });
+    refreshTrayMenu();
+    if (DEBUG) console.log(`[main] 游戏进程: ${gameRunning ? '运行中' : '未运行'}`);
+  }
+}
+
+function startGameMonitor() {
+  pollGameState();
+  gameCheckTimer = setInterval(pollGameState, GAME_CHECK_INTERVAL_MS);
+}
+
 // ============ 钩子 ============
 
 function initHooks() {
@@ -683,6 +762,8 @@ function initHooks() {
     onOverlayExec: () => { runOverlaySelected(); },
     onOverlayNavigate: (dir) => { navigateOverlay(dir); },
     onKeyChange,
+    // 触发门控：开启"仅游戏运行时触发"时，未检测到游戏进程则忽略触发键/执行键（防误触）
+    isTriggerAllowed: () => !config.data.game.onlyWhenGameRunning || gameRunning,
   });
   try {
     hooks.start();
@@ -719,6 +800,7 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     registerIpc();
     initHooks();
+    startGameMonitor(); // 游戏进程检测（防误触门控依赖；5 秒轮询）
 
     // 调试：HD2_SCREENSHOT=<路径> 时启动 6 秒后截图主窗口并退出；HD2_DOM_DUMP=1 时输出页面文本
     if (process.env.HD2_SCREENSHOT || process.env.HD2_DOM_DUMP) {

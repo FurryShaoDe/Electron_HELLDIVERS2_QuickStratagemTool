@@ -272,6 +272,42 @@ body {
 input[type="range"] { flex: 1; accent-color: var(--yellow); }
 #ov-opacity-val { color: var(--yellow); width: 36px; text-align: right; }
 
+/* ---------- 键位总览 ---------- */
+#overview .ov-row {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; padding: 2px 0;
+  border-bottom: 1px dashed var(--border);
+}
+#overview .ov-row:last-child { border-bottom: none; }
+#overview .ov-idx {
+  width: 18px; flex-shrink: 0; text-align: center;
+  color: var(--text-dim); font-size: 10px;
+}
+#overview .ov-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+#overview .ov-key { color: var(--yellow); flex-shrink: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#overview .ov-row.empty .ov-name { color: var(--text-dim); }
+#overview .ov-row.nobind .ov-key { color: var(--yellow); opacity: 0.6; }
+#overview .ov-row.sys { padding: 2px 0 2px 24px; }
+#overview .ov-row.sys .ov-name { color: var(--text-dim); }
+#overview .ov-row.warn { background: rgba(255, 82, 82, 0.08); }
+#ov-system { margin-top: 4px; }
+.ov-conflict-count { color: var(--text-dim); font-size: 11px; font-weight: normal; }
+.ov-conflict-count.warn { color: var(--red); }
+#ov-conflicts { margin-top: 6px; }
+.ov-conflict {
+  font-size: 11px; color: var(--red);
+  padding: 3px 6px; margin-bottom: 3px;
+  background: rgba(255, 82, 82, 0.08);
+  border: 1px solid rgba(255, 82, 82, 0.25); border-radius: 4px;
+  line-height: 1.5;
+}
+.ov-actions { display: flex; gap: 6px; margin-top: 8px; }
+.ov-actions .mini-btn { flex: 1; }
+
+/* ---------- 游戏状态 ---------- */
+.game-state { color: var(--text-dim); font-size: 11px; }
+.game-state.running { color: #3ddc84; }
+
 /* ---------- 同步状态 / 关于 ---------- */
 #sync-text { padding: 8px 0; color: var(--text-dim); font-size: 12px; line-height: 1.6; }
 #sync-text.ok { color: #3ddc84; }

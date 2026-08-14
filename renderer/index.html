@@ -82,8 +82,25 @@
         </div>
       </div>
 
+      <!-- 键位总览：全部键位一览 + 冲突检测 + 配置导入导出 -->
+      <div id="overview" class="card">
+        <div class="panel-title">键位总览 <span id="ov-conflict-count" class="ov-conflict-count"></span></div>
+        <div id="ov-slots"></div>
+        <div id="ov-system"></div>
+        <div id="ov-conflicts" hidden></div>
+        <div class="ov-actions">
+          <button id="btn-export-config" class="mini-btn" title="保存完整配置（LOADOUT/键位/预设/设置）为 JSON">导出配置</button>
+          <button id="btn-import-config" class="mini-btn" title="从 JSON 文件整体导入配置">导入配置</button>
+        </div>
+      </div>
+
       <div id="settings" class="card">
         <div class="panel-title">游戏设置</div>
+
+        <div class="set-row">
+          <span id="game-state" class="game-state">检测中…</span>
+          <label class="check"><input type="checkbox" id="set-onlyWhenGameRunning"> 仅游戏运行时触发按键（防误触）</label>
+        </div>
 
         <div class="set-row">
           <label>呼出战备栏键（点击后按下要绑定的键；Esc 取消）</label>

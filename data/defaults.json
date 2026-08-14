@@ -12,7 +12,8 @@
     "pressDelay": 10,
     "intervalDelay": 10,
     "slotCount": 10,
-    "throwKey": "MouseLeft"
+    "throwKey": "MouseLeft",
+    "onlyWhenGameRunning": false
   },
   "overlay": {
     "opacity": 100,

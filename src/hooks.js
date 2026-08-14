@@ -46,6 +46,7 @@ let state = {
   onOverlayExec: () => {},
   onOverlayNavigate: () => {}, // 悬浮窗滚轮选择切换（可在设置中关闭）
   onKeyChange: () => {}, // 所有键按下/松开状态变化（悬浮窗接触键检测等）
+  isTriggerAllowed: () => true, // 触发门控（如"仅游戏运行时触发"防误触）；录制/状态维护不受影响
 };
 
 let captureCallback = null;
@@ -109,11 +110,11 @@ function onKeyDown(e) {
   }
   if (handleCapture(name)) return;
 
-  // 悬浮窗执行键（键盘键/组合键，matchBinding 支持）
+  // 悬浮窗执行键（键盘键/组合键，matchBinding 支持；触发门控同触发键）
   if (overlayExecMatch(name)) return;
 
   const slot = findBinding(name);
-  if (slot >= 0) {
+  if (slot >= 0 && state.isTriggerAllowed()) {
     if (DEBUG) console.log(`[hooks] 触发槽位 ${slot}（${name}）`);
     state.onTrigger(slot);
   }
@@ -128,11 +129,11 @@ function onKeyUp(e) {
   }
 }
 
-// 悬浮窗执行键匹配：可见时按下执行键触发执行选中战备（支持组合键如 'ControlLeft+KeyH'）
+// 悬浮窗执行键匹配：可见且门控放行时按下执行键触发执行选中战备（支持组合键如 'ControlLeft+KeyH'）
 function overlayExecMatch(name) {
   const overlay = state.getOverlay();
   const execKey = state.getGameSettings().execKey;
-  if (!overlay.visible || !execKey) return false;
+  if (!overlay.visible || !execKey || !state.isTriggerAllowed()) return false;
   if (matchBinding(execKey, name)) {
     state.onOverlayExec();
     return true;
@@ -155,7 +156,7 @@ function onMouseDown(e) {
   if (overlayExecMatch(name)) return;
 
   const slot = findBinding(name);
-  if (slot >= 0) {
+  if (slot >= 0 && state.isTriggerAllowed()) {
     if (DEBUG) console.log(`[hooks] 触发槽位 ${slot}（${name}）`);
     state.onTrigger(slot);
   }
