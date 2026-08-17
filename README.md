@@ -50,7 +50,7 @@ npm install        # 安装依赖（含 koffi、uiohook-napi 原生模块，均�
 npm start          # 开发模式启动（日常验证用，改代码即生效）
 npm test           # 单元测试（node --test test/：宏时序/键表/解析器/配置等 36 用例）
 npm run check      # 全量语法检查（src/renderer/scripts/test 下所有 JS 文件）
-npm run sync-data  # 联网同步原版仓库数据快照（data/stratagems.json、defaults.json、icons/）
+npm run sync-data  # 联网同步原版仓库数据快照（data/stratagems.json、defaults.json、icons/）；国内网络需设置 GITHUB_TOKEN 环境变量
 npm run test-hooks # 全局钩子自测（注入按键验证事件链路）
 npm run dist       # 打包完整 NSIS 安装包（dist/）
 npm run dist:dir   # 仅生成免安装版 win-unpacked（更快）
@@ -58,7 +58,16 @@ npm run dist:dir   # 仅生成免安装版 win-unpacked（更快）
 
 > CI：仓库已配置 GitHub Actions（`.github/workflows/ci.yml`），push/PR 自动跑 `npm test` + `npm run check` + 内置数据校验。
 
-> `sync-data` 说明：联网从原版仓库 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool)（raw.githubusercontent.com，与运行时数据同步同一来源）获取数据并重建内置快照，**无需本地 clone 原版仓库**；图标仅下载本地缺失的（增量）；**自动使用系统代理或 `HTTPS_PROXY` 环境变量**。发布新版前建议执行一次刷新内置快照，让新用户首启即为最新数据；日常开发自测无需执行（本机数据由运行时自动同步维护）。
+> `sync-data` 说明：联网从原版仓库 [Ooxygen7/HELLDIVERS2_QuickStratagemTool](https://github.com/Ooxygen7/HELLDIVERS2_QuickStratagemTool) 获取数据并重建内置快照，**无需本地 clone 原版仓库**；图标仅下载本地缺失的（增量）；**自动使用系统代理或 `HTTPS_PROXY` 环境变量**。发布新版前建议执行一次刷新内置快照，让新用户首启即为最新数据；日常开发自测无需执行（本机数据由运行时自动同步维护）。
+>
+> **国内网络**：需设置 `GITHUB_TOKEN` 环境变量（[创建 Token](https://github.com/settings/tokens)，无需任何权限），脚本将使用 GitHub API（5000次/小时）替代 raw.githubusercontent.com 以避免限流：
+> ```powershell
+> # 永久设置（管理员权限）
+> [System.Environment]::SetEnvironmentVariable('GITHUB_TOKEN', 'ghp_xxxx', 'User')
+> # 或临时设置（当前窗口有效）
+> $env:GITHUB_TOKEN="ghp_xxxx"
+> npm run sync-data
+> ```
 
 打包依赖镜像（国内网络）：
 
@@ -86,7 +95,7 @@ npm run dist
 - 主进程（`src/`）：窗口 / 托盘 / IPC / 数据同步 / 全局钩子 / 按键模拟
   - `input.js`：koffi 调用 user32 SendInput，`KEYEVENTF_SCANCODE` 发送，扩展键补 `KEYEVENTF_EXTENDEDKEY`
   - `hooks.js`：uiohook-napi 全局钩子（键盘 / 鼠标 / 滚轮），宏运行期间抑制自触发
-  - `data-sync.js`：raw.githubusercontent.com 下载 index.html，SHA-256 对比增量更新（绕开 GitHub API 限流）
+  - `data-sync.js`：GitHub API 下载 index.html（有 Token 时，5000次/小时），SHA-256 对比增量更新；无 Token 回退到 raw.githubusercontent.com + ghproxy 镜像
 - 渲染层（`renderer/`）：主界面三栏布局 + 透明悬浮窗，contextIsolation 安全隔离
 - 数据（`data/`）：`stratagems.json`（100 条战备）、`defaults.json`（默认设置）、`icons/`（110 个 SVG + 应用图标）
 

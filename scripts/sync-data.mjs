@@ -23,6 +23,12 @@ const { EXTRA_ICONS } = require('../src/constants.js');
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 const FETCH_TIMEOUT_MS = 20000;
+// 镜像回退：raw.githubusercontent.com 被限流/超时后自动切换（直连失败才用镜像，保留原方案）
+const RAW_MIRROR = 'https://ghproxy.net/';
+
+function mirrorUrl(rawUrl) {
+  return `${RAW_MIRROR}${rawUrl}`;
+}
 
 // 代理检测：环境变量优先（HTTPS_PROXY 等），其次 Windows 系统代理（注册表 Internet Settings）。
 // Node 全局 fetch 不自动走系统代理（浏览器/Electron 会），必须显式指定 dispatcher。
@@ -57,25 +63,67 @@ try {
 if (proxyUrl) console.log(`[sync-data] 使用代理: ${proxyUrl}`);
 
 async function fetchText(url) {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': 'ShaoDe-HD2-Stratagem-Tool/sync-data' },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    dispatcher,
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
-  return res.text();
+  const doFetch = async (u, useDispatcher = true) => {
+    const headers = { 'User-Agent': 'ShaoDe-HD2-Stratagem-Tool/sync-data' };
+    if (process.env.GITHUB_TOKEN) {
+      headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
+      headers['Accept'] = 'application/vnd.github.v3.raw';
+    }
+    const res = await fetch(u, {
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      dispatcher: useDispatcher ? dispatcher : undefined,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${u}`);
+    return res.text();
+  };
+  // 策略1：直连（走代理），最多重试 3 次（429 限流通常是临时的）
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await doFetch(url);
+    } catch (err) {
+      if (attempt < 2) {
+        const delay = (attempt + 1) * 3000;
+        console.warn(`[sync-data] 第 ${attempt + 1} 次失败 (${err.message})，${delay / 1000}s 后重试…`);
+        await new Promise((r) => setTimeout(r, delay));
+      } else {
+        console.warn(`[sync-data] 直连 3 次均失败，切换镜像 ghproxy.net 重试…`);
+      }
+    }
+  }
+  // 策略2：镜像（同样走代理，但通过 ghproxy 中转避免直连 GitHub 限流）
+  return doFetch(mirrorUrl(url), true);
 }
 
 async function downloadTo(url, destPath) {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': 'ShaoDe-HD2-Stratagem-Tool/sync-data' },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    dispatcher,
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  writeFileSync(destPath, buf);
-  return buf.length;
+  const doDownload = async (u, useDispatcher = true) => {
+    const headers = { 'User-Agent': 'ShaoDe-HD2-Stratagem-Tool/sync-data' };
+    if (process.env.GITHUB_TOKEN) {
+      headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
+      headers['Accept'] = 'application/vnd.github.v3.raw';
+    }
+    const res = await fetch(u, {
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      dispatcher: useDispatcher ? dispatcher : undefined,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${u}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    writeFileSync(destPath, buf);
+    return buf.length;
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await doDownload(url);
+    } catch (err) {
+      if (attempt < 2) {
+        const delay = (attempt + 1) * 3000;
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+  }
+  console.warn(`[sync-data] 图标下载失败，切换镜像重试: ${destPath}`);
+  return doDownload(mirrorUrl(url), true);
 }
 
 // 限流并发下载（默认 8 路，避免一次性全开）

@@ -37,6 +37,9 @@
       "renderer/**/*",
       "package.json"
     ],
+    "electronDownload": {
+      "mirror": "https://npmmirror.com/mirrors/electron/"
+    },
     "win": {
       "target": [
         "nsis"
